@@ -8,6 +8,7 @@ import {
   FileText,
   Loader2,
   RefreshCw,
+  ScanLine,
   Sparkles,
   Trash2,
   UploadCloud,
@@ -179,7 +180,10 @@ export function ImportView() {
   const uploadingRole = useAppStore((s) => s.uploadingRole);
   const uploadPdf = useAppStore((s) => s.uploadPdf);
   const removeDocument = useAppStore((s) => s.removeDocument);
-  const loadDemo = useAppStore((s) => s.loadDemo);
+  const loadDemoAndAnalyze = useAppStore((s) => s.loadDemoAndAnalyze);
+  const runAnalysis = useAppStore((s) => s.runAnalysis);
+  const analyzing = useAppStore((s) => s.analyzing);
+  const analysis = useAppStore((s) => s.analysis);
   const openProjectFile = useAppStore((s) => s.openProjectFile);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const backendStatus = useAppStore((s) => s.backendStatus);
@@ -271,15 +275,61 @@ export function ImportView() {
           </div>
         )}
 
-        <div className="mt-6 flex items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => setActiveTab('editor')}
-            className="inline-flex h-[38px] items-center gap-2 rounded-[10px] bg-accent px-5 text-[13.5px] font-medium text-white shadow-sm transition-colors hover:bg-accent-hover"
+        {analysis && (
+          <div
+            data-testid="analysis-summary"
+            className="mt-4 flex flex-wrap items-center justify-center gap-2 rounded-[12px] border border-hairline bg-surface px-4 py-3 text-[12px] shadow-card"
           >
-            <span>{hasAny ? 'Перейти в редактор' : 'Открыть чистый лист A4'}</span>
-            <ArrowRight size={15} strokeWidth={1.9} />
-          </button>
+            <span className="font-medium text-primary">Последний анализ:</span>
+            <span className="tnum rounded-full bg-app px-2.5 py-0.5 text-secondary">
+              {analysis.summary.writing_lines} строк · шаг {analysis.summary.dominant_line_step_mm?.toFixed(2) ?? '—'} мм
+            </span>
+            <span className="tnum rounded-full bg-app px-2.5 py-0.5 text-secondary">
+              таблиц {analysis.summary.tables}
+            </span>
+            <span className="tnum rounded-full bg-accent-soft px-2.5 py-0.5 text-accent">
+              {analysis.summary.lined_text} на линейках · {analysis.summary.table_text} в таблице ·{' '}
+              {analysis.summary.short_label} меток · {analysis.summary.callout_drawing} выноски
+            </span>
+          </div>
+        )}
+
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          {hasAny ? (
+            <>
+              <button
+                type="button"
+                disabled={analyzing || uploadingRole !== null}
+                onClick={() => void runAnalysis()}
+                className="inline-flex h-[38px] items-center gap-2 rounded-[10px] bg-accent px-5 text-[13.5px] font-medium text-white shadow-sm transition-colors hover:bg-accent-hover disabled:opacity-70"
+              >
+                {analyzing ? (
+                  <Loader2 size={15} strokeWidth={1.9} className="animate-spin-slow" />
+                ) : (
+                  <ScanLine size={15} strokeWidth={1.9} />
+                )}
+                <span>{analyzing ? 'Анализируем строки и рукопись…' : 'Анализировать и открыть в редакторе'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={analyzing}
+                onClick={() => setActiveTab('editor')}
+                className="inline-flex h-[38px] items-center gap-2 rounded-[10px] border border-hairline bg-surface px-4 text-[13px] font-medium text-primary transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <span>Открыть без анализа</span>
+                <ArrowRight size={14} strokeWidth={1.8} />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setActiveTab('editor')}
+              className="inline-flex h-[38px] items-center gap-2 rounded-[10px] bg-accent px-5 text-[13.5px] font-medium text-white shadow-sm transition-colors hover:bg-accent-hover"
+            >
+              <span>Открыть чистый лист A4</span>
+              <ArrowRight size={15} strokeWidth={1.9} />
+            </button>
+          )}
         </div>
 
         <div className="my-8 flex items-center gap-4">
@@ -336,20 +386,20 @@ export function ImportView() {
 
           <button
             type="button"
-            disabled={uploadingRole !== null}
-            onClick={() => void loadDemo()}
+            disabled={uploadingRole !== null || analyzing}
+            onClick={() => void loadDemoAndAnalyze()}
             className="group flex items-center gap-3 rounded-[14px] border border-hairline bg-surface p-3.5 text-left shadow-card transition-all duration-200 ease-apple hover:-translate-y-[1px] hover:shadow-popover disabled:opacity-60"
           >
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-accent-soft text-accent">
-              {uploadingRole === 'demo' ? (
+              {uploadingRole === 'demo' || analyzing ? (
                 <Loader2 size={18} strokeWidth={1.65} className="animate-spin-slow" />
               ) : (
                 <Sparkles size={18} strokeWidth={1.65} />
               )}
             </div>
             <div>
-              <p className="text-[13px] font-medium text-primary group-hover:text-accent">Загрузить демо-пример</p>
-              <p className="text-[11.5px] text-secondary">Бланк косилки + синий растр 324 DPI</p>
+              <p className="text-[13px] font-medium text-primary group-hover:text-accent">Демо «Косилка КРН-2.1»</p>
+              <p className="text-[11.5px] text-secondary">Реальный бланк + скан 324 DPI + анализ</p>
             </div>
           </button>
         </div>

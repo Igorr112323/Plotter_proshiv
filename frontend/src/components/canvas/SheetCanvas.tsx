@@ -3,17 +3,21 @@ import {
   AlertTriangle,
   Columns2,
   Hand,
+  Loader2,
   Maximize2,
   Minus,
   MousePointer2,
   MoveUpRight,
   Plus,
   Redo2,
+  SquareDashed,
   Undo2,
+  X,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { CSS_PX_PER_MM, clamp, formatMm } from '../../lib/units';
 import { INK_PRESETS } from '../../lib/ink';
+import { BLOCK_KIND_META } from '../../lib/blockMeta';
 import {
   applyHandLiveliness,
   arrowHeadSegments,
@@ -21,6 +25,7 @@ import {
   polylineToPath,
   type PointMm,
 } from '../../lib/geometry';
+import type { RectMm } from '../../lib/types';
 import { IconButton } from '../ui/IconButton';
 import { cn } from '../../lib/utils';
 
@@ -40,13 +45,25 @@ export function SheetCanvas() {
   const sheetRef = useRef<HTMLDivElement>(null);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [draftPoints, setDraftPoints] = useState<PointMm[] | null>(null);
+  const [excludeDraft, setExcludeDraft] = useState<RectMm | null>(null);
   const drawingRef = useRef<PointMm[] | null>(null);
+  const excludeStartRef = useRef<PointMm | null>(null);
   const panDragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null);
 
   const blank = useAppStore((s) => s.blank);
   const filled = useAppStore((s) => s.filled);
   const activePage = useAppStore((s) => s.activePage);
   const settings = useAppStore((s) => s.settings);
+  const analysis = useAppStore((s) => s.analysis);
+  const analyzing = useAppStore((s) => s.analyzing);
+  const selectedBlockId = useAppStore((s) => s.selectedBlockId);
+  const selectBlock = useAppStore((s) => s.selectBlock);
+  const exclusions = useAppStore((s) => s.exclusions);
+  const addExclusion = useAppStore((s) => s.addExclusion);
+  const clearExclusions = useAppStore((s) => s.clearExclusions);
+  const showVectorCallouts = useAppStore((s) => s.showVectorCallouts);
+  const runAnalysis = useAppStore((s) => s.runAnalysis);
+
   const zoom = useAppStore((s) => s.zoom);
   const setZoom = useAppStore((s) => s.setZoom);
   const fitRequestId = useAppStore((s) => s.fitRequestId);
@@ -69,15 +86,17 @@ export function SheetCanvas() {
   const canRedo = useAppStore((s) => s.future.length > 0);
   const pushToast = useAppStore((s) => s.pushToast);
 
+  const analysisPage = analysis?.pages[activePage] ?? analysis?.pages[0] ?? null;
   const sourceDoc = blank ?? filled;
   const sourcePage = sourceDoc?.pages[activePage] ?? sourceDoc?.pages[0];
-  const widthMm = sourcePage?.width_mm ?? settings.page.width_mm;
-  const heightMm = sourcePage?.height_mm ?? settings.page.height_mm;
+  const widthMm = sourcePage?.width_mm ?? analysisPage?.width_mm ?? settings.page.width_mm;
+  const heightMm = sourcePage?.height_mm ?? analysisPage?.height_mm ?? settings.page.height_mm;
   const sheetW = widthMm * CSS_PX_PER_MM * zoom;
   const sheetH = heightMm * CSS_PX_PER_MM * zoom;
 
   const blankPage = blank?.pages[activePage] ?? blank?.pages[0];
   const filledPage = filled?.pages[activePage] ?? filled?.pages[0];
+  const filledImageUrl = analysisPage?.artifacts.aligned ?? filledPage?.preview_url;
 
   const fitToViewport = useCallback(() => {
     const el = viewportRef.current;
@@ -96,7 +115,6 @@ export function SheetCanvas() {
     fitToViewport();
   }, [fitToViewport, fitRequestId]);
 
-  // Non-passive wheel listener: Ctrl/Cmd+wheel = smooth zoom, wheel = pan.
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -117,8 +135,8 @@ export function SheetCanvas() {
     const rect = sheetRef.current?.getBoundingClientRect();
     if (!rect) return null;
     return [
-      ((clientX - rect.left) / rect.width) * widthMm,
-      ((clientY - rect.top) / rect.height) * heightMm,
+      clamp(((clientX - rect.left) / rect.width) * widthMm, 0, widthMm),
+      clamp(((clientY - rect.top) / rect.height) * heightMm, 0, heightMm),
     ];
   };
 
@@ -139,23 +157,43 @@ export function SheetCanvas() {
     () => strokes.filter((s) => s.pageIndex === activePage),
     [strokes, activePage],
   );
+  const calloutBlocks = useMemo(
+    () => analysisPage?.blocks.filter((b) => b.kind === 'callout_drawing' && b.strokes_mm.length > 0) ?? [],
+    [analysisPage],
+  );
+  const selectedBlock = useMemo(
+    () => analysisPage?.blocks.find((b) => b.id === selectedBlockId) ?? null,
+    [analysisPage, selectedBlockId],
+  );
 
   const hairlineMm = 1 / (CSS_PX_PER_MM * zoom);
-  const showOriginalOverlay = Boolean(filledPage) && (holdingOriginal || wipeEnabled);
+  const labelFontMm = 9.5 / (CSS_PX_PER_MM * zoom);
+  const showOriginalOverlay = Boolean(filledImageUrl) && (holdingOriginal || wipeEnabled);
 
   const handleSheetPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button === 1 || activeTool === 'pan') {
       e.preventDefault();
-      (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+      e.currentTarget.setPointerCapture(e.pointerId);
       panDragRef.current = { startX: e.clientX, startY: e.clientY, panX: pan.x, panY: pan.y };
       return;
     }
+    const pt = toSheetMm(e.clientX, e.clientY);
+    if (!pt) return;
+
+    if (activeTool === 'exclude' && e.button === 0) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      excludeStartRef.current = pt;
+      setExcludeDraft({ x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] });
+      return;
+    }
     if (activeTool === 'arrow' && e.button === 0) {
-      const pt = toSheetMm(e.clientX, e.clientY);
-      if (!pt) return;
-      (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+      e.currentTarget.setPointerCapture(e.pointerId);
       drawingRef.current = [pt];
       setDraftPoints([pt]);
+      return;
+    }
+    if (activeTool === 'select' && e.button === 0) {
+      selectBlock(null);
     }
   };
 
@@ -167,6 +205,16 @@ export function SheetCanvas() {
     }
     const pt = toSheetMm(e.clientX, e.clientY);
     if (pt) setCursorMm({ x: pt[0], y: pt[1] });
+    if (excludeStartRef.current && pt) {
+      const s = excludeStartRef.current;
+      setExcludeDraft({
+        x0: Math.min(s[0], pt[0]),
+        y0: Math.min(s[1], pt[1]),
+        x1: Math.max(s[0], pt[0]),
+        y1: Math.max(s[1], pt[1]),
+      });
+      return;
+    }
     if (drawingRef.current && pt) {
       const last = drawingRef.current[drawingRef.current.length - 1];
       if (Math.hypot(pt[0] - last[0], pt[1] - last[1]) >= 0.35) {
@@ -179,6 +227,15 @@ export function SheetCanvas() {
   const handleSheetPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (panDragRef.current) {
       panDragRef.current = null;
+      return;
+    }
+    if (excludeStartRef.current) {
+      excludeStartRef.current = null;
+      const rect = excludeDraft;
+      setExcludeDraft(null);
+      if (rect && rect.x1 - rect.x0 >= 1 && rect.y1 - rect.y0 >= 1) {
+        void addExclusion(rect);
+      }
       return;
     }
     if (drawingRef.current) {
@@ -209,6 +266,12 @@ export function SheetCanvas() {
 
   const liveDraft = draftPoints ? applyHandLiveliness(draftPoints, arrowLiveliness) : null;
   const liveHeads = liveDraft ? arrowHeadSegments(liveDraft) : [];
+  const cursorClass =
+    activeTool === 'arrow' || activeTool === 'exclude'
+      ? 'cursor-crosshair'
+      : activeTool === 'pan'
+        ? 'cursor-grab active:cursor-grabbing'
+        : 'cursor-default';
 
   return (
     <div
@@ -218,17 +281,35 @@ export function SheetCanvas() {
       onPointerLeave={() => setCursorMm(null)}
     >
       {/* Top-left HUD */}
-      <div className="pointer-events-none absolute left-4 top-3.5 z-20 flex items-center gap-2">
+      <div className="pointer-events-none absolute left-4 top-3.5 z-20 flex flex-wrap items-center gap-2">
         <div className="glass pointer-events-auto flex h-7 items-center gap-2 rounded-full border border-hairline px-3 text-[11.5px] shadow-sm">
           <span className="font-medium text-primary">{sourceDoc?.page_formats[0] ?? settings.page.name}</span>
           <span className="h-3 w-px bg-hairline" />
           <CursorReadout widthMm={widthMm} heightMm={heightMm} />
         </div>
+        {analyzing && (
+          <div className="glass flex h-7 items-center gap-1.5 rounded-full border border-accent/25 px-2.5 text-[11.5px] text-accent shadow-sm">
+            <Loader2 size={12.5} strokeWidth={1.9} className="animate-spin-slow" />
+            <span>Анализ PDF…</span>
+          </div>
+        )}
         {clipViolation && layers.safeZone.visible && (
           <div className="glass pointer-events-auto flex h-7 items-center gap-1.5 rounded-full border border-warning/30 px-2.5 text-[11.5px] text-warning shadow-sm">
             <AlertTriangle size={13} strokeWidth={1.9} />
             <span>Штрих заходит под клипсу / поля</span>
           </div>
+        )}
+        {exclusions.length > 0 && (
+          <button
+            type="button"
+            onClick={() => void clearExclusions()}
+            className="glass pointer-events-auto flex h-7 items-center gap-1.5 rounded-full border border-danger/25 px-2.5 text-[11.5px] text-danger shadow-sm transition-colors hover:bg-danger/10"
+            title="Сбросить все исключённые зоны"
+          >
+            <SquareDashed size={12.5} strokeWidth={1.8} />
+            <span className="tnum">Исключено: {exclusions.length}</span>
+            <X size={12} strokeWidth={2} />
+          </button>
         )}
       </div>
 
@@ -237,7 +318,7 @@ export function SheetCanvas() {
         <IconButton
           size="sm"
           icon={MousePointer2}
-          label="Выделение (V)"
+          label="Выделение блоков (V)"
           active={activeTool === 'select'}
           onClick={() => setActiveTool('select')}
         />
@@ -255,6 +336,14 @@ export function SheetCanvas() {
           active={activeTool === 'pan'}
           onClick={() => setActiveTool('pan')}
         />
+        <IconButton
+          size="sm"
+          icon={SquareDashed}
+          label="Исключить зону из рукописи рамкой (E)"
+          active={activeTool === 'exclude'}
+          disabled={!filled}
+          onClick={() => setActiveTool('exclude')}
+        />
         <div className="mx-1 h-4 w-px bg-hairline" />
         <IconButton size="sm" icon={Undo2} label="Отменить (Ctrl+Z)" disabled={!canUndo} onClick={undo} />
         <IconButton size="sm" icon={Redo2} label="Повторить (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo} />
@@ -269,7 +358,7 @@ export function SheetCanvas() {
         onPointerCancel={handleSheetPointerUp}
         className={cn(
           'absolute left-1/2 top-1/2 select-none overflow-hidden bg-white shadow-sheet',
-          activeTool === 'arrow' ? 'cursor-crosshair' : activeTool === 'pan' ? 'cursor-grab active:cursor-grabbing' : 'cursor-default',
+          cursorClass,
         )}
         style={{
           width: `${sheetW}px`,
@@ -289,23 +378,48 @@ export function SheetCanvas() {
           />
         )}
 
-        {/* Layer 2: Original filled PDF (adjustable opacity) */}
-        {filledPage && layers.original.visible && !holdingOriginal && (
+        {/* Layer 1b: Extracted ink mask RGBA overlay */}
+        {analysisPage?.artifacts.mask && layers.inkMask.visible && !holdingOriginal && (
           <img
-            src={filledPage.preview_url}
-            alt="Исходный заполненный PDF"
+            src={analysisPage.artifacts.mask}
+            alt="Выделенная маска чернил"
+            draggable={false}
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            style={{ opacity: layers.inkMask.opacity }}
+          />
+        )}
+
+        {/* Layer 2: Aligned original filled PDF */}
+        {filledImageUrl && layers.original.visible && !holdingOriginal && (
+          <img
+            src={filledImageUrl}
+            alt="Исходный заполненный PDF (выровненный)"
             draggable={false}
             className="pointer-events-none absolute inset-0 h-full w-full"
             style={{ opacity: layers.original.opacity }}
           />
         )}
 
-        {/* Empty-sheet subtle watermark */}
         {!blankPage && !filledPage && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="text-center text-[#C7C7CC]">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6">
+            <div className="text-center text-[#AEAEB2]">
               <p className="text-[15px] font-medium">Чистый лист {settings.page.name}</p>
-              <p className="mt-1 text-[12px]">Загрузите бланк во вкладке «Импорт» или начните с выносной линии</p>
+              <p className="mt-1.5 text-[12px] leading-relaxed">
+                Загрузите ваши PDF во вкладке «Импорт» или нажмите
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const hasDocs = Boolean(useAppStore.getState().blank || useAppStore.getState().filled);
+                    if (hasDocs) void runAnalysis();
+                    else useAppStore.getState().setActiveTab('import');
+                  }}
+                  className="pointer-events-auto mx-1 text-accent hover:underline"
+                >
+                  «Демо «Косилка КРН-2.1»»
+                </button>
+                для мгновенной проверки на реальном бланке
+              </p>
             </div>
           </div>
         )}
@@ -317,9 +431,113 @@ export function SheetCanvas() {
           height={sheetH}
           className="pointer-events-none absolute inset-0 overflow-visible"
         >
-          {/* Layer 3: Detected writing guides (populated by Stage 2 analyzer) */}
-          {layers.guides.visible && (
-            <g id="layer-guides" opacity={layers.guides.opacity} />
+          <defs>
+            <pattern id="exclude-hatch" width="2" height="2" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <line x1="0" y1="0" x2="0" y2="2" stroke="#FF3B30" strokeWidth="0.35" strokeOpacity="0.35" />
+            </pattern>
+          </defs>
+
+          {/* Layer 3: Real detected writing lines & table cells */}
+          {analysisPage && layers.guides.visible && !holdingOriginal && (
+            <g id="layer-guides" opacity={layers.guides.opacity}>
+              {analysisPage.tables.map((tbl) =>
+                tbl.cells.map((cell) => {
+                  const [x0, y0, x1, y1] = cell.bbox_mm;
+                  return (
+                    <g key={cell.id}>
+                      {cell.is_header ? (
+                        <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill="#007AFF" fillOpacity={0.05} />
+                      ) : (
+                        <>
+                          <rect
+                            x={x0}
+                            y={y0}
+                            width={x1 - x0}
+                            height={y1 - y0}
+                            fill="#AF52DE"
+                            fillOpacity={0.025}
+                            stroke="#AF52DE"
+                            strokeOpacity={0.45}
+                            strokeWidth={hairlineMm}
+                            strokeDasharray={`${1.6 / zoom} ${1.2 / zoom}`}
+                          />
+                          {cell.virtual_lines.map((vl) => (
+                            <line
+                              key={vl.row_index}
+                              x1={vl.x0_mm}
+                              y1={vl.y_bottom_mm}
+                              x2={vl.x1_mm}
+                              y2={vl.y_bottom_mm}
+                              stroke="#AF52DE"
+                              strokeOpacity={0.28}
+                              strokeWidth={hairlineMm}
+                              strokeDasharray={`${0.5 / zoom} ${1.1 / zoom}`}
+                            />
+                          ))}
+                        </>
+                      )}
+                    </g>
+                  );
+                }),
+              )}
+              {analysisPage.lines.map((ln) => {
+                const isTargetOfSelected = selectedBlock?.line_id === ln.id;
+                return (
+                  <g key={ln.id}>
+                    <line
+                      x1={ln.x0_mm}
+                      y1={ln.y_bottom_mm}
+                      x2={ln.x1_mm}
+                      y2={ln.y_bottom_mm}
+                      stroke={isTargetOfSelected ? '#28A745' : '#007AFF'}
+                      strokeOpacity={isTargetOfSelected ? 0.95 : 0.55}
+                      strokeWidth={hairlineMm * (isTargetOfSelected ? 1.8 : 1)}
+                      strokeDasharray={`${1.8 / zoom} ${1.1 / zoom}`}
+                    />
+                    <text
+                      x={Math.max(1.5, ln.x0_mm - 1.8)}
+                      y={ln.y_bottom_mm + labelFontMm * 0.32}
+                      textAnchor="end"
+                      fill={isTargetOfSelected ? '#28A745' : '#007AFF'}
+                      fillOpacity={0.8}
+                      fontSize={labelFontMm}
+                      fontFamily="-apple-system, 'Segoe UI', sans-serif"
+                    >
+                      {ln.row_in_section + 1}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
+
+          {/* Excluded zones */}
+          {exclusions.map((rect, i) => (
+            <g key={`${rect.x0}-${rect.y0}-${i}`}>
+              <rect
+                x={rect.x0}
+                y={rect.y0}
+                width={rect.x1 - rect.x0}
+                height={rect.y1 - rect.y0}
+                fill="url(#exclude-hatch)"
+                stroke="#FF3B30"
+                strokeOpacity={0.55}
+                strokeWidth={hairlineMm}
+                strokeDasharray={`${1.5 / zoom} ${1 / zoom}`}
+              />
+            </g>
+          ))}
+          {excludeDraft && (
+            <rect
+              x={excludeDraft.x0}
+              y={excludeDraft.y0}
+              width={excludeDraft.x1 - excludeDraft.x0}
+              height={excludeDraft.y1 - excludeDraft.y0}
+              fill="#FF3B30"
+              fillOpacity={0.12}
+              stroke="#FF3B30"
+              strokeWidth={hairlineMm * 1.5}
+            />
           )}
 
           {/* Layer 4: Plotter safe zone & top clip */}
@@ -327,13 +545,7 @@ export function SheetCanvas() {
             <g id="layer-safe-zone" opacity={layers.safeZone.opacity}>
               {settings.clip_top_mm > 0 && (
                 <>
-                  <rect
-                    x={0}
-                    y={0}
-                    width={widthMm}
-                    height={settings.clip_top_mm}
-                    className="clip-hatch"
-                  />
+                  <rect x={0} y={0} width={widthMm} height={settings.clip_top_mm} className="clip-hatch" />
                   <line
                     x1={0}
                     y1={settings.clip_top_mm}
@@ -371,7 +583,7 @@ export function SheetCanvas() {
             </g>
           )}
 
-          {/* Layer 5: Handwriting / callout strokes */}
+          {/* Layer 5: Single-line handwriting (vectorized callouts + user arrows) */}
           {layers.handwriting.visible && !holdingOriginal && (
             <g
               id="layer-handwriting"
@@ -382,6 +594,16 @@ export function SheetCanvas() {
               strokeLinecap="round"
               strokeLinejoin="round"
             >
+              {showVectorCallouts &&
+                calloutBlocks.map((blk) =>
+                  blk.strokes_mm.map((poly, i) => (
+                    <path
+                      key={`${blk.id}-${i}`}
+                      d={polylineToPath(poly)}
+                      opacity={selectedBlockId && selectedBlockId !== blk.id ? 0.75 : 1}
+                    />
+                  )),
+                )}
               {pageStrokes.map((stroke) => {
                 const lively = applyHandLiveliness(stroke.points, arrowLiveliness);
                 const heads = arrowHeadSegments(lively);
@@ -406,46 +628,128 @@ export function SheetCanvas() {
           )}
 
           {/* Layer 6: Plotter trajectory (Pen Up dashed grey + start/finish markers) */}
-          {layers.trajectory.visible && !holdingOriginal && pageStrokes.length > 0 && (
+          {layers.trajectory.visible && !holdingOriginal && (pageStrokes.length > 0 || calloutBlocks.length > 0) && (
             <g id="layer-trajectory" opacity={layers.trajectory.opacity}>
-              {pageStrokes.slice(1).map((stroke, i) => {
-                const prev = pageStrokes[i].points[pageStrokes[i].points.length - 1];
-                const next = stroke.points[0];
+              {(() => {
+                const chains: PointMm[][] = [
+                  ...(showVectorCallouts ? calloutBlocks.flatMap((b) => b.strokes_mm) : []),
+                  ...pageStrokes.map((s) => s.points),
+                ];
                 return (
-                  <line
-                    key={stroke.id}
-                    x1={prev[0]}
-                    y1={prev[1]}
-                    x2={next[0]}
-                    y2={next[1]}
-                    stroke="#8E8E93"
-                    strokeWidth={hairlineMm}
-                    strokeDasharray={`${1.2 / zoom} ${0.9 / zoom}`}
-                  />
+                  <>
+                    {chains.slice(1).map((pts, i) => {
+                      const prev = chains[i][chains[i].length - 1];
+                      const next = pts[0];
+                      return (
+                        <line
+                          key={i}
+                          x1={prev[0]}
+                          y1={prev[1]}
+                          x2={next[0]}
+                          y2={next[1]}
+                          stroke="#8E8E93"
+                          strokeWidth={hairlineMm}
+                          strokeDasharray={`${1.2 / zoom} ${0.9 / zoom}`}
+                        />
+                      );
+                    })}
+                    {chains.length > 0 && (
+                      <>
+                        <circle
+                          cx={chains[0][0][0]}
+                          cy={chains[0][0][1]}
+                          r={1.1}
+                          fill="#34C759"
+                          stroke="#FFFFFF"
+                          strokeWidth={hairlineMm}
+                        />
+                        <circle
+                          cx={chains[chains.length - 1].at(-1)![0]}
+                          cy={chains[chains.length - 1].at(-1)![1]}
+                          r={1.1}
+                          fill="#FF3B30"
+                          stroke="#FFFFFF"
+                          strokeWidth={hairlineMm}
+                        />
+                      </>
+                    )}
+                  </>
+                );
+              })()}
+            </g>
+          )}
+
+          {/* Layer 7: Interactive classified block frames */}
+          {analysisPage && layers.blocks.visible && !holdingOriginal && activeTool !== 'exclude' && (
+            <g id="layer-blocks" opacity={layers.blocks.opacity}>
+              {analysisPage.blocks.map((blk) => {
+                const [x0, y0, x1, y1] = blk.bbox_mm;
+                const meta = BLOCK_KIND_META[blk.kind];
+                const selected = blk.id === selectedBlockId;
+                const dimOthers = selectedBlockId !== null && !selected;
+                return (
+                  <rect
+                    key={blk.id}
+                    data-block-id={blk.id}
+                    x={x0 - 0.3}
+                    y={y0 - 0.3}
+                    width={x1 - x0 + 0.6}
+                    height={y1 - y0 + 0.6}
+                    rx={0.45}
+                    fill={meta.color}
+                    fillOpacity={selected ? 0.14 : 0.04}
+                    stroke={meta.color}
+                    strokeOpacity={dimOthers ? 0.25 : selected ? 1 : 0.65}
+                    strokeWidth={hairlineMm * (selected ? 2 : 1.1)}
+                    style={{
+                      pointerEvents: activeTool === 'select' ? 'all' : 'none',
+                      cursor: activeTool === 'select' ? 'pointer' : 'inherit',
+                    }}
+                    onPointerDown={(e) => {
+                      if (activeTool !== 'select') return;
+                      e.stopPropagation();
+                      selectBlock(blk.id);
+                    }}
+                  >
+                    <title>{`${meta.label} · ${(x1 - x0).toFixed(1)} × ${(y1 - y0).toFixed(1)} мм`}</title>
+                  </rect>
                 );
               })}
-              <circle
-                cx={pageStrokes[0].points[0][0]}
-                cy={pageStrokes[0].points[0][1]}
-                r={1.1}
-                fill="#34C759"
-                stroke="#FFFFFF"
-                strokeWidth={hairlineMm}
-              />
-              <circle
-                cx={pageStrokes[pageStrokes.length - 1].points.at(-1)![0]}
-                cy={pageStrokes[pageStrokes.length - 1].points.at(-1)![1]}
-                r={1.1}
-                fill="#FF3B30"
-                stroke="#FFFFFF"
-                strokeWidth={hairlineMm}
-              />
             </g>
           )}
         </svg>
 
-        {/* Before/After original overlay (hold Space/Tab or wipe curtain) */}
-        {showOriginalOverlay && filledPage && (
+        {/* Selected block floating tag */}
+        {selectedBlock && !holdingOriginal && (
+          <div
+            className="absolute z-20 flex -translate-y-full items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium text-white shadow-md"
+            style={{
+              left: `${(selectedBlock.bbox_mm[0] / widthMm) * 100}%`,
+              top: `${Math.max(0, (selectedBlock.bbox_mm[1] - 0.8) / heightMm) * 100}%`,
+              background: BLOCK_KIND_META[selectedBlock.kind].color,
+              transform: selectedBlock.bbox_mm[1] < 9 ? 'translateY(10%)' : 'translateY(-100%)',
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <span>{BLOCK_KIND_META[selectedBlock.kind].label}</span>
+            {selectedBlock.float_above_baseline_mm !== null && selectedBlock.kind === 'lined_text' && (
+              <span className="tnum opacity-90">
+                +{selectedBlock.float_above_baseline_mm.toFixed(2)} мм над линией
+              </span>
+            )}
+            <button
+              type="button"
+              aria-label="Снять выделение блока"
+              onClick={() => selectBlock(null)}
+              className="rounded-full p-0.5 hover:bg-white/20"
+            >
+              <X size={11} strokeWidth={2.2} />
+            </button>
+          </div>
+        )}
+
+        {/* Before/After original overlay */}
+        {showOriginalOverlay && filledImageUrl && (
           <div
             className="pointer-events-none absolute inset-0 overflow-hidden"
             style={
@@ -454,18 +758,13 @@ export function SheetCanvas() {
                 : undefined
             }
           >
-            <img
-              src={filledPage.preview_url}
-              alt="Оригинал для сравнения"
-              draggable={false}
-              className="h-full w-full"
-            />
+            <img src={filledImageUrl} alt="Оригинал для сравнения" draggable={false} className="h-full w-full" />
             <span className="absolute left-3 top-3 rounded-full bg-black/65 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
               Оригинал
             </span>
           </div>
         )}
-        {wipeEnabled && !holdingOriginal && filledPage && (
+        {wipeEnabled && !holdingOriginal && filledImageUrl && (
           <div
             className="pointer-events-none absolute inset-y-0 z-10 w-[2px] bg-accent shadow-[0_0_0_1px_rgba(255,255,255,0.6)]"
             style={{ left: `${wipePercent}%` }}
@@ -473,8 +772,7 @@ export function SheetCanvas() {
         )}
       </div>
 
-      {/* Wipe slider */}
-      {wipeEnabled && filledPage && !holdingOriginal && (
+      {wipeEnabled && filledImageUrl && !holdingOriginal && (
         <div className="glass absolute bottom-[68px] left-1/2 z-20 flex w-[240px] -translate-x-1/2 items-center gap-2 rounded-full border border-hairline px-3 py-1.5 shadow-card">
           <span className="text-[11px] text-secondary">До</span>
           <input
@@ -491,7 +789,7 @@ export function SheetCanvas() {
         </div>
       )}
 
-      {/* Bottom floating pill: zoom & Before/After */}
+      {/* Bottom floating pill */}
       <div className="glass absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-hairline p-1 shadow-card">
         <IconButton size="sm" icon={Minus} label="Уменьшить" onClick={() => setZoom(zoom / 1.15)} />
         <button
@@ -504,7 +802,7 @@ export function SheetCanvas() {
         </button>
         <IconButton size="sm" icon={Plus} label="Увеличить" onClick={() => setZoom(zoom * 1.15)} />
         <IconButton size="sm" icon={Maximize2} label="Вписать лист в окно" onClick={requestFit} />
-        {filledPage && (
+        {filledImageUrl && (
           <>
             <div className="mx-1 h-4 w-px bg-hairline" />
             <button

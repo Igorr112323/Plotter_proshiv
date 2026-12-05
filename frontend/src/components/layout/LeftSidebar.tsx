@@ -7,17 +7,21 @@ import {
   MoveUpRight,
   PenLine,
   Route,
-  Ruler,
+  ScanLine,
   ShieldAlert,
+  SquareDashedMousePointer,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import type { LayerId } from '../../lib/types';
+import { BLOCK_KIND_META, BLOCK_KIND_ORDER } from '../../lib/blockMeta';
 import { cn } from '../../lib/utils';
 
 const LAYER_META: Array<{ id: LayerId; label: string; icon: typeof Layers; tint?: string }> = [
   { id: 'blank', label: 'Пустой бланк PDF', icon: FileText },
-  { id: 'original', label: 'Исходный PDF', icon: FileText },
+  { id: 'original', label: 'Исходный PDF (выровн.)', icon: FileText },
+  { id: 'inkMask', label: 'Маска чернил', icon: ScanLine, tint: 'text-[#1E3F99] dark:text-[#6E8EFF]' },
   { id: 'guides', label: 'Строки и ячейки', icon: Grid3X3, tint: 'text-accent' },
+  { id: 'blocks', label: 'Рамки блоков', icon: SquareDashedMousePointer, tint: 'text-[#AF52DE]' },
   { id: 'safeZone', label: 'Зона клипсы', icon: ShieldAlert, tint: 'text-warning' },
   { id: 'handwriting', label: 'Рукописный слой', icon: PenLine, tint: 'text-[#1E3F99] dark:text-[#6E8EFF]' },
   { id: 'trajectory', label: 'Траектории Pen Up', icon: Route },
@@ -28,6 +32,11 @@ export function LeftSidebar() {
   const filled = useAppStore((s) => s.filled);
   const activePage = useAppStore((s) => s.activePage);
   const setActivePage = useAppStore((s) => s.setActivePage);
+  const analysis = useAppStore((s) => s.analysis);
+  const selectedBlockId = useAppStore((s) => s.selectedBlockId);
+  const selectBlock = useAppStore((s) => s.selectBlock);
+  const runAnalysis = useAppStore((s) => s.runAnalysis);
+  const analyzing = useAppStore((s) => s.analyzing);
   const layers = useAppStore((s) => s.layers);
   const toggleLayer = useAppStore((s) => s.toggleLayer);
   const setLayerOpacity = useAppStore((s) => s.setLayerOpacity);
@@ -36,8 +45,10 @@ export function LeftSidebar() {
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const pageName = useAppStore((s) => s.settings.page.name);
 
-  const pageCount = Math.max(blank?.page_count ?? 0, filled?.page_count ?? 0, 1);
+  const analysisPage = analysis?.pages[activePage] ?? analysis?.pages[0] ?? null;
+  const pageCount = Math.max(blank?.page_count ?? 0, filled?.page_count ?? 0, analysis?.pages.length ?? 0, 1);
   const activeStrokes = strokes.filter((s) => s.pageIndex === activePage).length;
+  const hasCallouts = (analysisPage?.blocks.some((b) => b.kind === 'callout_drawing') ?? false) || strokes.length > 0;
 
   return (
     <aside className="flex w-[220px] shrink-0 flex-col border-r border-hairline bg-surface">
@@ -56,7 +67,10 @@ export function LeftSidebar() {
                 <button
                   key={i}
                   type="button"
-                  onClick={() => setActivePage(i)}
+                  onClick={() => {
+                    setActivePage(i);
+                    selectBlock(null);
+                  }}
                   className={cn(
                     'group flex flex-col items-center gap-1 rounded-[10px] p-1.5 transition-colors',
                     active ? 'bg-accent-soft' : 'hover:bg-[var(--bg-hover)]',
@@ -83,14 +97,13 @@ export function LeftSidebar() {
           </div>
         </section>
 
-        {/* Loaded documents */}
         {(blank || filled) && (
           <section className="border-b border-hairline px-3 py-3">
             <h2 className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-secondary">Документы</h2>
             <div className="space-y-1.5">
               {[
-                { label: 'Бланк', doc: blank, ok: Boolean(blank) },
-                { label: 'Заполненный', doc: filled, ok: Boolean(filled) },
+                { label: 'Бланк', doc: blank },
+                { label: 'Заполненный', doc: filled },
               ].map(({ label, doc }) => (
                 <button
                   key={label}
@@ -118,7 +131,12 @@ export function LeftSidebar() {
             {LAYER_META.map(({ id, label, icon: Icon, tint }) => {
               const layer = layers[id];
               const emptyAsset =
-                (id === 'blank' && !blank) || (id === 'original' && !filled) || (id === 'trajectory' && strokes.length === 0);
+                (id === 'blank' && !blank) ||
+                (id === 'original' && !filled) ||
+                (id === 'inkMask' && !analysisPage?.artifacts.mask) ||
+                (id === 'guides' && !analysisPage) ||
+                (id === 'blocks' && !analysisPage) ||
+                (id === 'trajectory' && !hasCallouts);
               return (
                 <div key={id} className="rounded-[8px] px-1 py-1 hover:bg-[var(--bg-hover)]">
                   <div className="flex items-center gap-2">
@@ -126,14 +144,23 @@ export function LeftSidebar() {
                       type="button"
                       aria-label={`${layer.visible ? 'Скрыть' : 'Показать'} слой ${label}`}
                       onClick={() => toggleLayer(id)}
-                      className={cn('shrink-0 rounded p-0.5', layer.visible ? 'text-secondary hover:text-primary' : 'text-tertiary')}
+                      className={cn(
+                        'shrink-0 rounded p-0.5',
+                        layer.visible ? 'text-secondary hover:text-primary' : 'text-tertiary',
+                      )}
                     >
                       {layer.visible ? <Eye size={14} strokeWidth={1.7} /> : <EyeOff size={14} strokeWidth={1.7} />}
                     </button>
-                    <Icon size={13.5} strokeWidth={1.7} className={cn('shrink-0', layer.visible ? tint ?? 'text-secondary' : 'text-tertiary')} />
-                    <span className={cn('truncate text-[12px]', layer.visible ? 'text-primary' : 'text-tertiary')}>{label}</span>
+                    <Icon
+                      size={13.5}
+                      strokeWidth={1.7}
+                      className={cn('shrink-0', layer.visible ? tint ?? 'text-secondary' : 'text-tertiary')}
+                    />
+                    <span className={cn('truncate text-[12px]', layer.visible ? 'text-primary' : 'text-tertiary')}>
+                      {label}
+                    </span>
                   </div>
-                  {layer.visible && !emptyAsset && (
+                  {layer.visible && !emptyAsset && id !== 'safeZone' && id !== 'handwriting' && (
                     <div className="flex items-center gap-2 pl-6 pr-1 pt-0.5">
                       <input
                         type="range"
@@ -157,35 +184,98 @@ export function LeftSidebar() {
           </div>
         </section>
 
-        {/* Blocks */}
+        {/* Classified blocks */}
         <section className="px-3 py-3">
           <div className="mb-2 flex items-center justify-between px-1">
-            <div className="flex items-center gap-1.5">
-              <Ruler size={12} strokeWidth={1.8} className="text-secondary" />
-              <h2 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-secondary">Элементы</h2>
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-secondary">
+              Блоки на странице
+            </h2>
+            {analysisPage && (
+              <span className="tnum text-[11px] text-tertiary">{analysisPage.blocks.length}</span>
+            )}
+          </div>
+
+          {analysisPage ? (
+            <div className="space-y-2.5">
+              {BLOCK_KIND_ORDER.map((kind) => {
+                const items = analysisPage.blocks.filter((b) => b.kind === kind);
+                if (items.length === 0) return null;
+                const meta = BLOCK_KIND_META[kind];
+                return (
+                  <div key={kind}>
+                    <div className="mb-1 flex items-center gap-1.5 px-1">
+                      <span className="h-2 w-2 rounded-full" style={{ background: meta.color }} />
+                      <span className="flex-1 text-[11.5px] font-medium text-primary">{meta.plural}</span>
+                      <span className="tnum text-[11px] text-secondary">{items.length}</span>
+                    </div>
+                    <div className="space-y-0.5">
+                      {items.map((blk, idx) => {
+                        const active = blk.id === selectedBlockId;
+                        const label =
+                          kind === 'lined_text'
+                            ? `Строка ${idx + 1} · y ${blk.bbox_mm[3].toFixed(1)} мм`
+                            : kind === 'table_text'
+                              ? `${blk.cell_id?.includes('c0') ? 'Левая' : 'Правая'} ячейка · ${blk.lines.length} стр.`
+                              : kind === 'short_label'
+                                ? `Метка · x ${blk.bbox_mm[0].toFixed(0)}, y ${blk.bbox_mm[1].toFixed(0)}`
+                                : `Выноска ${idx + 1} · ${blk.strokes_mm.length} полил.`;
+                        return (
+                          <button
+                            key={blk.id}
+                            type="button"
+                            onClick={() => selectBlock(active ? null : blk.id)}
+                            className={cn(
+                              'w-full truncate rounded-[7px] px-2 py-1 text-left text-[11.5px] transition-colors',
+                              active
+                                ? 'bg-accent-soft font-medium text-accent'
+                                : 'text-secondary hover:bg-[var(--bg-hover)] hover:text-primary',
+                            )}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-            {activeStrokes > 0 && (
+          ) : (
+            <div className="rounded-[10px] border border-hairline bg-app/50 p-2.5">
+              <p className="text-[11.5px] leading-snug text-secondary">
+                {blank || filled
+                  ? 'Запустите анализ, чтобы увидеть строки, ячейки таблицы и 4 типа рукописных блоков.'
+                  : 'Загрузите PDF или откройте демо «Косилка КРН-2.1».'}
+              </p>
+              {(blank || filled) && (
+                <button
+                  type="button"
+                  disabled={analyzing}
+                  onClick={() => void runAnalysis({ openEditor: false })}
+                  className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-[8px] bg-accent px-2.5 py-1.5 text-[12px] font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+                >
+                  <ScanLine size={13} strokeWidth={1.8} />
+                  {analyzing ? 'Анализ…' : 'Анализировать PDF'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {activeStrokes > 0 && (
+            <div className="mt-3 flex items-center justify-between rounded-[8px] border border-hairline px-2 py-1.5">
+              <div className="flex items-center gap-1.5 text-[12px] text-primary">
+                <MoveUpRight size={13} strokeWidth={1.7} className="text-accent" />
+                <span>Свои стрелки</span>
+              </div>
               <button
                 type="button"
                 onClick={clearStrokes}
-                className="text-[11px] text-secondary transition-colors hover:text-danger"
+                className="tnum text-[11.5px] text-secondary hover:text-danger"
+                title="Удалить добавленные вручную стрелки"
               >
-                Очистить
+                {activeStrokes} · очистить
               </button>
-            )}
-          </div>
-          {activeStrokes > 0 ? (
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 rounded-[8px] border border-hairline px-2 py-1.5">
-                <MoveUpRight size={13} strokeWidth={1.7} className="text-accent" />
-                <span className="flex-1 text-[12px] text-primary">Выносные линии</span>
-                <span className="tnum text-[11.5px] text-secondary">{activeStrokes}</span>
-              </div>
             </div>
-          ) : (
-            <p className="px-1 text-[11.5px] leading-snug text-tertiary">
-              Текстовые блоки появятся после анализа PDF (Этап 2). Нажмите «A», чтобы добавить выносную линию.
-            </p>
           )}
         </section>
       </div>

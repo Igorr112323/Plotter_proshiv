@@ -80,12 +80,33 @@ export function PlotterView() {
   const backendStatus = useAppStore((s) => s.backendStatus);
   const pingBackend = useAppStore((s) => s.pingBackend);
   const pushToast = useAppStore((s) => s.pushToast);
+  const analysis = useAppStore((s) => s.analysis);
+  const showVectorCallouts = useAppStore((s) => s.showVectorCallouts);
 
   const driver = DRIVERS.find((d) => d.id === driverId) ?? DRIVERS[0];
+  const analysisPage = analysis?.pages[activePage] ?? analysis?.pages[0];
   const sourcePage = (blank ?? filled)?.pages[activePage];
-  const widthMm = sourcePage?.width_mm ?? settings.page.width_mm;
-  const heightMm = sourcePage?.height_mm ?? settings.page.height_mm;
-  const lengths = useMemo(() => measureStrokeLengths(strokes, activePage), [strokes, activePage]);
+  const widthMm = sourcePage?.width_mm ?? analysisPage?.width_mm ?? settings.page.width_mm;
+  const heightMm = sourcePage?.height_mm ?? analysisPage?.height_mm ?? settings.page.height_mm;
+
+  const allStrokes = useMemo(() => {
+    const vectorCallouts =
+      showVectorCallouts && analysisPage
+        ? analysisPage.blocks
+            .filter((b) => b.kind === 'callout_drawing')
+            .flatMap((b) =>
+              b.strokes_mm.map((pts, i) => ({
+                id: `${b.id}-${i}`,
+                pageIndex: activePage,
+                kind: 'callout' as const,
+                points: pts,
+              })),
+            )
+        : [];
+    return [...vectorCallouts, ...strokes];
+  }, [analysisPage, activePage, showVectorCallouts, strokes]);
+
+  const lengths = useMemo(() => measureStrokeLengths(allStrokes, activePage), [allStrokes, activePage]);
   const ink = INK_PRESETS[settings.ink_preset];
 
   return (
@@ -206,8 +227,8 @@ export function PlotterView() {
                   strokeWidth={0.35}
                   strokeDasharray="2 1.5"
                 />
-                <g fill="none" stroke={ink.color} strokeWidth={0.6} strokeLinecap="round">
-                  {strokes
+                <g fill="none" stroke={ink.color} strokeWidth={0.6} strokeLinecap="round" strokeLinejoin="round">
+                  {allStrokes
                     .filter((s) => s.pageIndex === activePage)
                     .map((s) => (
                       <polyline

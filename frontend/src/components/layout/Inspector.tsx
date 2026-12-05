@@ -6,6 +6,7 @@ import type { InkPreset, PageFormat } from '../../lib/types';
 import { Slider } from '../ui/Slider';
 import { Toggle } from '../ui/Toggle';
 import { SegmentedControl } from '../ui/SegmentedControl';
+import { AnalysisInfoSection, SelectedBlockSection } from './AnalysisSections';
 import { cn } from '../../lib/utils';
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -103,6 +104,9 @@ export function Inspector() {
             Библиотека и повтор по фото
           </button>
         </section>
+
+        <SelectedBlockSection />
+        <AnalysisInfoSection />
 
         {(activeTool === 'arrow' || strokes.length > 0) && (
           <Section title="Выносная линия">

@@ -3,12 +3,14 @@ import { api, ApiError } from '../lib/api';
 import type {
   AppSettings,
   AppTab,
+  DocumentAnalysis,
   DocumentInfo,
   DocumentRole,
   DrawnStroke,
   HealthResponse,
   LayerId,
   LayerState,
+  RectMm,
   ResolvedTheme,
   SystemInfo,
   ThemeMode,
@@ -16,7 +18,7 @@ import type {
 import { clamp } from '../lib/units';
 
 export type BackendStatus = 'connecting' | 'online' | 'offline';
-export type CanvasTool = 'select' | 'arrow' | 'pan';
+export type CanvasTool = 'select' | 'arrow' | 'pan' | 'exclude';
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
 
 export interface ToastItem {
@@ -28,6 +30,7 @@ export interface ToastItem {
 interface HistorySnapshot {
   strokes: DrawnStroke[];
   settings: AppSettings;
+  exclusions: RectMm[];
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -49,7 +52,9 @@ const DEFAULT_SETTINGS: AppSettings = {
 const DEFAULT_LAYERS: Record<LayerId, LayerState> = {
   blank: { visible: true, opacity: 1 },
   original: { visible: false, opacity: 0.85 },
-  guides: { visible: true, opacity: 0.9 },
+  inkMask: { visible: false, opacity: 0.9 },
+  guides: { visible: true, opacity: 0.85 },
+  blocks: { visible: true, opacity: 1 },
   safeZone: { visible: true, opacity: 1 },
   handwriting: { visible: true, opacity: 1 },
   trajectory: { visible: false, opacity: 0.75 },
@@ -97,6 +102,7 @@ interface AppState {
   inspectorOpen: boolean;
   settingsOpen: boolean;
   exportMenuOpen: boolean;
+  overlayOpen: boolean;
   toasts: ToastItem[];
 
   backendStatus: BackendStatus;
@@ -112,6 +118,12 @@ interface AppState {
   filled: DocumentInfo | null;
   uploadingRole: DocumentRole | 'demo' | 'project' | null;
   activePage: number;
+
+  analysis: DocumentAnalysis | null;
+  analyzing: boolean;
+  selectedBlockId: string | null;
+  exclusions: RectMm[];
+  showVectorCallouts: boolean;
 
   zoom: number;
   fitRequestId: number;
@@ -134,6 +146,7 @@ interface AppState {
   toggleInspector: () => void;
   setSettingsOpen: (open: boolean) => void;
   setExportMenuOpen: (open: boolean) => void;
+  setOverlayOpen: (open: boolean) => void;
   pushToast: (message: string, tone?: ToastTone) => void;
   dismissToast: (id: number) => void;
 
@@ -152,6 +165,13 @@ interface AppState {
 
   uploadPdf: (role: DocumentRole, file: File) => Promise<boolean>;
   loadDemo: () => Promise<boolean>;
+  loadDemoAndAnalyze: () => Promise<boolean>;
+  runAnalysis: (opts?: { silent?: boolean; openEditor?: boolean }) => Promise<boolean>;
+  selectBlock: (blockId: string | null) => void;
+  addExclusion: (rect: RectMm) => Promise<void>;
+  excludeBlock: (blockId: string) => Promise<void>;
+  clearExclusions: () => Promise<void>;
+  setShowVectorCallouts: (show: boolean) => void;
   removeDocument: (role: DocumentRole) => Promise<void>;
   openProjectFile: (file: File) => Promise<boolean>;
   saveProjectFile: () => Promise<void>;
@@ -172,10 +192,11 @@ interface AppState {
   clearStrokes: () => void;
 }
 
-function snapshotOf(state: Pick<AppState, 'strokes' | 'settings'>): HistorySnapshot {
+function snapshotOf(state: Pick<AppState, 'strokes' | 'settings' | 'exclusions'>): HistorySnapshot {
   return {
     strokes: state.strokes.map((s) => ({ ...s, points: s.points.map((p) => [...p] as [number, number]) })),
     settings: structuredClone(state.settings),
+    exclusions: state.exclusions.map((r) => ({ ...r })),
   };
 }
 
@@ -192,6 +213,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   inspectorOpen: true,
   settingsOpen: false,
   exportMenuOpen: false,
+  overlayOpen: false,
   toasts: [],
 
   backendStatus: 'connecting',
@@ -217,6 +239,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   uploadingRole: null,
   activePage: 0,
 
+  analysis: null,
+  analyzing: false,
+  selectedBlockId: null,
+  exclusions: [],
+  showVectorCallouts: true,
+
   zoom: 0.82,
   fitRequestId: 0,
   holdingOriginal: false,
@@ -241,6 +269,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (open) void get().refreshSystemInfo();
   },
   setExportMenuOpen: (open) => set({ exportMenuOpen: open }),
+  setOverlayOpen: (open) => set({ overlayOpen: open }),
 
   pushToast: (message, tone = 'info') => {
     const id = ++toastCounter;
@@ -347,14 +376,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (past.length === 0) return;
     const previous = past[past.length - 1];
     const current = snapshotOf(get());
+    const exclusionsChanged = JSON.stringify(previous.exclusions) !== JSON.stringify(current.exclusions);
     set({
       strokes: previous.strokes,
       settings: previous.settings,
+      exclusions: previous.exclusions,
       past: past.slice(0, -1),
       future: [current, ...future].slice(0, 80),
       resolvedTheme: applyThemeToDom(previous.settings.theme),
     });
     scheduleSettingsSync(previous.settings, true);
+    if (exclusionsChanged && get().analysis) void get().runAnalysis({ silent: true, openEditor: false });
   },
 
   redo: () => {
@@ -362,14 +394,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (future.length === 0) return;
     const next = future[0];
     const current = snapshotOf(get());
+    const exclusionsChanged = JSON.stringify(next.exclusions) !== JSON.stringify(current.exclusions);
     set({
       strokes: next.strokes,
       settings: next.settings,
+      exclusions: next.exclusions,
       past: [...past, current].slice(-80),
       future: future.slice(1),
       resolvedTheme: applyThemeToDom(next.settings.theme),
     });
     scheduleSettingsSync(next.settings, true);
+    if (exclusionsChanged && get().analysis) void get().runAnalysis({ silent: true, openEditor: false });
   },
 
   uploadPdf: async (role, file) => {
@@ -380,6 +415,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         [role]: info,
         activePage: 0,
         backendStatus: 'online',
+        analysis: null,
+        selectedBlockId: null,
+        exclusions: [],
       });
       const page0 = info.pages[0];
       const scanNote = page0?.is_raster_scan
@@ -402,8 +440,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ uploadingRole: 'demo' });
     try {
       const docs = await api.loadDemoDocuments();
-      set({ blank: docs.blank, filled: docs.filled, activePage: 0, backendStatus: 'online' });
-      get().pushToast('Демо-пример загружен: бланк + растровая копия с синими чернилами', 'success');
+      set({
+        blank: docs.blank,
+        filled: docs.filled,
+        activePage: 0,
+        backendStatus: 'online',
+        analysis: null,
+        selectedBlockId: null,
+        exclusions: [],
+      });
+      get().pushToast('Загружен реальный пример «Косилка КРН-2.1»: бланк + скан 324 DPI', 'success');
       return true;
     } catch (err) {
       get().pushToast(errorMessage(err), 'error');
@@ -413,12 +459,93 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  loadDemoAndAnalyze: async () => {
+    const loaded = await get().loadDemo();
+    if (!loaded) return false;
+    return get().runAnalysis();
+  },
+
+  runAnalysis: async (opts) => {
+    const { blank, filled, analyzing } = get();
+    if (!blank && !filled) {
+      get().pushToast('Сначала загрузите пустой шаблон или заполненный PDF', 'warning');
+      return false;
+    }
+    if (analyzing) return false;
+    set({ analyzing: true });
+    try {
+      const result = await api.runAnalysis({ exclusions: get().exclusions });
+      set((s) => ({
+        analysis: result,
+        analyzing: false,
+        selectedBlockId: null,
+        backendStatus: 'online',
+        activeTab: opts?.openEditor === false ? s.activeTab : 'editor',
+        activeTool: 'select',
+      }));
+      if (!opts?.silent) {
+        const sum = result.summary;
+        const seconds = (result.elapsed_ms / 1000).toFixed(1);
+        get().pushToast(
+          `Анализ за ${seconds} с: ${sum.writing_lines} строк, таблиц ${sum.tables}, блоков ${sum.total_blocks}`,
+          'success',
+        );
+      }
+      return true;
+    } catch (err) {
+      set({ analyzing: false });
+      get().pushToast(errorMessage(err), 'error');
+      return false;
+    }
+  },
+
+  selectBlock: (blockId) => set({ selectedBlockId: blockId }),
+
+  addExclusion: async (rect) => {
+    const norm: RectMm = {
+      x0: Math.min(rect.x0, rect.x1),
+      y0: Math.min(rect.y0, rect.y1),
+      x1: Math.max(rect.x0, rect.x1),
+      y1: Math.max(rect.y0, rect.y1),
+    };
+    if (norm.x1 - norm.x0 < 1.0 || norm.y1 - norm.y0 < 1.0) return;
+    get().pushHistory();
+    set((s) => ({ exclusions: [...s.exclusions, norm], activeTool: 'select', selectedBlockId: null }));
+    const ok = await get().runAnalysis({ silent: true, openEditor: false });
+    if (ok) get().pushToast('Область исключена из рукописи (Ctrl+Z — отменить)', 'success');
+  },
+
+  excludeBlock: async (blockId) => {
+    const { analysis, activePage } = get();
+    const block = analysis?.pages[activePage]?.blocks.find((b) => b.id === blockId);
+    if (!block) return;
+    const [x0, y0, x1, y1] = block.bbox_mm;
+    await get().addExclusion({ x0: x0 - 0.5, y0: y0 - 0.5, x1: x1 + 0.5, y1: y1 + 0.5 });
+  },
+
+  clearExclusions: async () => {
+    if (get().exclusions.length === 0) return;
+    get().pushHistory();
+    set({ exclusions: [] });
+    await get().runAnalysis({ silent: true, openEditor: false });
+    get().pushToast('Исключения сброшены', 'info');
+  },
+
+  setShowVectorCallouts: (show) => set({ showVectorCallouts: show }),
+
   removeDocument: async (role) => {
     const doc = get()[role];
     if (!doc) return;
     try {
       const docs = await api.deleteDocument(doc.document_id);
-      set({ blank: docs.blank, filled: docs.filled, activePage: 0 });
+      set({
+        blank: docs.blank,
+        filled: docs.filled,
+        activePage: 0,
+        analysis: null,
+        selectedBlockId: null,
+        exclusions: [],
+      });
     } catch (err) {
       get().pushToast(errorMessage(err), 'error');
     }
@@ -436,6 +563,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         projectName: result.manifest.name,
         activePage: 0,
         activeTab: 'editor',
+        analysis: null,
+        selectedBlockId: null,
+        exclusions: [],
       });
       get().pushToast(`Проект «${result.manifest.name}» открыт`, 'success');
       return true;

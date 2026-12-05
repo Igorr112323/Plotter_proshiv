@@ -23,7 +23,7 @@ export function useHotkeys(): void {
         return;
       }
 
-      if (isEditableTarget(e.target) || store.settingsOpen) return;
+      if (isEditableTarget(e.target) || store.settingsOpen || store.overlayOpen) return;
 
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -65,6 +65,7 @@ export function useHotkeys(): void {
           if (key === 'v' || key === 'м') store.setActiveTool('select');
           else if (key === 'a' || key === 'ф') store.setActiveTool('arrow');
           else if (key === 'h' || key === 'р') store.setActiveTool('pan');
+          else if (key === 'e' || key === 'у') store.setActiveTool('exclude');
           else if (e.key === 'Escape') {
             store.setActiveTool('select');
             store.setWipeEnabled(false);

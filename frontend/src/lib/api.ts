@@ -1,6 +1,8 @@
 import type {
+  AnalysisOptions,
   AppSettings,
   CurrentDocuments,
+  DocumentAnalysis,
   DocumentInfo,
   DocumentRole,
   HealthResponse,
@@ -70,6 +72,18 @@ export const api = {
     request<CurrentDocuments>('/api/documents/demo', { method: 'POST' }),
   deleteDocument: (documentId: string) =>
     request<CurrentDocuments>(`/api/documents/${documentId}`, { method: 'DELETE' }),
+
+  runAnalysis: (options: AnalysisOptions = {}) =>
+    request<DocumentAnalysis>('/api/analysis/run', {
+      method: 'POST',
+      body: JSON.stringify(options),
+    }),
+  getCurrentAnalysis: () => request<DocumentAnalysis | null>('/api/analysis/current'),
+  updateExclusions: (analysisId: string, options: AnalysisOptions) =>
+    request<DocumentAnalysis>(`/api/analysis/${encodeURIComponent(analysisId)}/exclusions`, {
+      method: 'POST',
+      body: JSON.stringify(options),
+    }),
 
   openProject: (file: File) => {
     const form = new FormData();
