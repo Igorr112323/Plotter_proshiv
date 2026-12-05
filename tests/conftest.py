@@ -11,6 +11,7 @@ from backend.app.core import settings_store as settings_store_module
 from backend.app.main import create_app
 from backend.app.services import document_store as document_store_module
 from backend.app.services.demo_generator import DemoArtifacts, generate_demo_pair
+from backend.app.services.pdf_analyzer import store as analysis_store_module
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -27,10 +28,12 @@ def isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterat
     config.get_settings.cache_clear()
     settings_store_module._settings_store = None
     document_store_module._store = None
+    analysis_store_module._store = None
     yield data_dir
     config.get_settings.cache_clear()
     settings_store_module._settings_store = None
     document_store_module._store = None
+    analysis_store_module._store = None
 
 
 @pytest.fixture()

@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 
-from backend.app.core.config import get_settings, safe_disk_name
+from backend.app.core.config import get_samples_dir, get_settings, safe_disk_name
 from backend.app.models.common import CurrentDocuments, DocumentInfo, DocumentRole
 from backend.app.services.demo_generator import generate_demo_pair
 from backend.app.services.document_store import PdfInspectionError, get_document_store
@@ -65,10 +65,20 @@ async def upload_document(
 
 @router.post("/demo", response_model=CurrentDocuments)
 async def load_demo_documents() -> CurrentDocuments:
-    """Generate (or reuse) the demo blank + raster-filled pair and load both."""
+    """Load real KRN-2.1 samples if bundled, otherwise generate synthetic demo pair."""
+    samples = get_samples_dir()
+    real_blank = samples / "blank.pdf"
+    real_filled = samples / "filled.pdf"
+    store = get_document_store()
+    if real_blank.is_file() and real_filled.is_file():
+        blank = await asyncio.to_thread(store.register_pdf, real_blank, "blank", "КРН-2.1_пустой_бланк.pdf")
+        filled = await asyncio.to_thread(
+            store.register_pdf, real_filled, "filled", "КРН-2.1_заполненный_образец.pdf"
+        )
+        return CurrentDocuments(blank=blank, filled=filled)
+
     demo_dir = get_settings().data_dir / "cache" / "demo"
     artifacts = await asyncio.to_thread(generate_demo_pair, demo_dir)
-    store = get_document_store()
     blank = await asyncio.to_thread(store.register_pdf, artifacts.blank_pdf, "blank", "demo_blank.pdf")
     filled = await asyncio.to_thread(store.register_pdf, artifacts.filled_pdf, "filled", "demo_filled.pdf")
     return CurrentDocuments(blank=blank, filled=filled)

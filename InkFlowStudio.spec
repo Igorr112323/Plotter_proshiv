@@ -22,6 +22,7 @@ else:
 datas = [
     (str(ROOT / "frontend" / "dist"), "frontend_dist"),
     (str(ROOT / "backend" / "data"), "backend/data"),
+    (str(ROOT / "samples"), "samples"),
 ]
 
 hiddenimports = (

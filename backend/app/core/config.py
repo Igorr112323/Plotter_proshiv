@@ -57,6 +57,14 @@ def get_frontend_dist() -> Path:
     return REPO_ROOT / "frontend" / "dist"
 
 
+def get_samples_dir() -> Path:
+    """Locate bundled/repository ``samples/`` directory with real PDF fixtures."""
+    for candidate in (get_bundle_dir() / "samples", REPO_ROOT / "samples"):
+        if candidate.is_dir():
+            return candidate
+    return get_bundle_dir() / "samples"
+
+
 def get_default_data_dir() -> Path:
     """OS-specific writable user data directory."""
     env_override = os.environ.get("INKFLOW_DATA_DIR")

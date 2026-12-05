@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
+from backend.app.core.config import get_samples_dir
 from backend.app.services.demo_generator import DemoArtifacts
 
 
@@ -13,10 +15,11 @@ def test_demo_pair_matches_real_world_structure(client: TestClient, demo_pdfs: D
     blank = body["blank"]
     assert blank["page_formats"] == ["A4"]
     b_page = blank["pages"][0]
-    assert b_page["width_mm"] == 210.0
-    assert b_page["height_mm"] == 297.0
+    assert b_page["width_mm"] == pytest.approx(210.0, abs=0.05)
+    assert b_page["height_mm"] == pytest.approx(297.0, abs=0.05)
     assert b_page["is_raster_scan"] is False
-    assert b_page["underscore_spans"] == 20
+    expected_underscores = 11 if (get_samples_dir() / "blank.pdf").is_file() else 20
+    assert b_page["underscore_spans"] == expected_underscores
     assert b_page["drawing_count"] > 0
 
     filled = body["filled"]
