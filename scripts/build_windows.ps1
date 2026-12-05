@@ -71,7 +71,12 @@ Write-Host "==> Smoke-тест собранного .exe" -ForegroundColor Cyan
 $SmokeOut = Join-Path $Root 'dist\smoke-result.json'
 if (Test-Path $SmokeOut) { Remove-Item $SmokeOut -Force }
 $Proc = Start-Process -FilePath (Join-Path $Root 'dist\InkFlowStudio\InkFlowStudio.exe') `
-    -ArgumentList @('--smoke', '--smoke-out', "`"$SmokeOut`"") -Wait -PassThru
+    -ArgumentList @('--smoke', '--smoke-out', "`"$SmokeOut`"") -PassThru
+if (-not $Proc.WaitForExit(60000)) {
+    $Proc.Kill()
+    throw 'Smoke-тест .exe превысил 60 секунд и был остановлен'
+}
+if (Test-Path $SmokeOut) { Get-Content $SmokeOut -Raw | Write-Host }
 if ($Proc.ExitCode -ne 0 -or -not (Test-Path $SmokeOut)) {
     throw "Smoke-тест .exe провален (ExitCode=$($Proc.ExitCode))"
 }

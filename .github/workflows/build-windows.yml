@@ -19,6 +19,7 @@ jobs:
   lint-test:
     name: Lint & Unit Tests (Ubuntu)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -67,6 +68,7 @@ jobs:
     name: Windows .exe (windows-latest)
     needs: lint-test
     runs-on: windows-latest
+    timeout-minutes: 25
     permissions:
       contents: write
     steps:
@@ -109,10 +111,17 @@ jobs:
 
       - name: Smoke test frozen Windows executable
         shell: pwsh
+        timeout-minutes: 3
         run: |
           $smokeOut = Join-Path $PWD 'dist\smoke-result.json'
+          if (Test-Path $smokeOut) { Remove-Item $smokeOut -Force }
           $proc = Start-Process -FilePath '.\dist\InkFlowStudio\InkFlowStudio.exe' `
-            -ArgumentList @('--smoke', '--smoke-out', "`"$smokeOut`"") -Wait -PassThru
+            -ArgumentList @('--smoke', '--smoke-out', "`"$smokeOut`"") -PassThru
+          if (-not $proc.WaitForExit(60000)) {
+            $proc.Kill()
+            throw 'Frozen .exe smoke test timed out after 60s'
+          }
+          if (Test-Path $smokeOut) { Get-Content $smokeOut -Raw | Write-Host }
           if ($proc.ExitCode -ne 0 -or -not (Test-Path $smokeOut)) {
             throw "Frozen .exe smoke test failed with exit code $($proc.ExitCode)"
           }
