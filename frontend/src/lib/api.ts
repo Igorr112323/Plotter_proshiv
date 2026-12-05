@@ -1,12 +1,28 @@
 import type {
   AnalysisOptions,
   AppSettings,
+  CommitProfileRequest,
   CurrentDocuments,
+  DemoSheetRequest,
+  DemoSheetResponse,
+  DemoStatePatch,
   DocumentAnalysis,
   DocumentInfo,
   DocumentRole,
+  GenerateProfileRequest,
+  GenerateProfileResponse,
+  HandwritingProfile,
+  HandwritingStateResponse,
   HealthResponse,
   OpenProjectResponse,
+  ProfileBackup,
+  ProfileListResponse,
+  ProfilePatchRequest,
+  ProfileStatus,
+  ProfileUsageEntry,
+  RenderTextRequest,
+  RenderTextResponse,
+  RestoreBackupResponse,
   SystemInfo,
 } from './types';
 import { downloadBlob, safeFilename } from './utils';
@@ -107,5 +123,84 @@ export const api = {
     if (!response.ok) await parseError(response);
     const blob = await response.blob();
     downloadBlob(blob, `inkflow-page-${pageIndex + 1}.svg`);
+  },
+
+  // --- Stage 3: Handwriting engine & Anti-Collision registry ---
+  getHandwritingState: (ensureProfile = false) =>
+    request<HandwritingStateResponse>(`/api/handwriting/state?ensure_profile=${ensureProfile}`),
+  patchHandwritingState: (patch: DemoStatePatch) =>
+    request<HandwritingStateResponse>('/api/handwriting/state', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  listHandwritingProfiles: (opts?: {
+    status?: ProfileStatus;
+    search?: string;
+    tag?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (opts?.status) params.set('status', opts.status);
+    if (opts?.search) params.set('search', opts.search);
+    if (opts?.tag) params.set('tag', opts.tag);
+    if (opts?.limit) params.set('limit', String(opts.limit));
+    if (opts?.offset) params.set('offset', String(opts.offset));
+    const qs = params.toString();
+    return request<ProfileListResponse>(`/api/handwriting/profiles${qs ? `?${qs}` : ''}`);
+  },
+  generateHandwritingProfile: (req: GenerateProfileRequest = {}) =>
+    request<GenerateProfileResponse>('/api/handwriting/profiles/generate', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+  getHandwritingProfile: (id: string) =>
+    request<HandwritingProfile>(`/api/handwriting/profiles/${encodeURIComponent(id)}`),
+  patchHandwritingProfile: (id: string, patch: ProfilePatchRequest) =>
+    request<HandwritingProfile>(`/api/handwriting/profiles/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  forkHandwritingProfile: (id: string) =>
+    request<HandwritingProfile>(`/api/handwriting/profiles/${encodeURIComponent(id)}/fork`, {
+      method: 'POST',
+    }),
+  commitHandwritingProfile: (id: string, req: CommitProfileRequest = {}) =>
+    request<HandwritingProfile>(`/api/handwriting/profiles/${encodeURIComponent(id)}/commit`, {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+  deleteHandwritingProfile: (id: string, hard = false) =>
+    request<{ id: string; result: 'deleted' | 'archived' }>(
+      `/api/handwriting/profiles/${encodeURIComponent(id)}?hard=${hard}`,
+      { method: 'DELETE' },
+    ),
+  getHandwritingUsage: (id: string, limit = 50) =>
+    request<ProfileUsageEntry[]>(
+      `/api/handwriting/profiles/${encodeURIComponent(id)}/usage?limit=${limit}`,
+    ),
+  renderHandwritingText: (req: RenderTextRequest) =>
+    request<RenderTextResponse>('/api/handwriting/render', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+  previewDemoSheet: (req: DemoSheetRequest, activate = true) =>
+    request<DemoSheetResponse>(`/api/handwriting/preview-demo-sheet?activate=${activate}`, {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+  restoreHandwritingBackup: (backup: ProfileBackup, mode: 'merge' | 'replace' = 'merge') =>
+    request<RestoreBackupResponse>(`/api/handwriting/restore?mode=${mode}`, {
+      method: 'POST',
+      body: JSON.stringify(backup),
+    }),
+  async downloadHandwritingBackup(): Promise<void> {
+    const response = await fetch('/api/handwriting/backup?download=true');
+    if (!response.ok) await parseError(response);
+    const disposition = response.headers.get('Content-Disposition') ?? '';
+    const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const filename = match?.[1] ? decodeURIComponent(match[1]) : `inkflow-profiles-${stamp}.json`;
+    downloadBlob(await response.blob(), filename);
   },
 };

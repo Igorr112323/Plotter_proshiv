@@ -12,6 +12,7 @@ import {
   SquareDashedMousePointer,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { useHandwritingStore } from '../../store/useHandwritingStore';
 import type { LayerId } from '../../lib/types';
 import { BLOCK_KIND_META, BLOCK_KIND_ORDER } from '../../lib/blockMeta';
 import { cn } from '../../lib/utils';
@@ -48,7 +49,15 @@ export function LeftSidebar() {
   const analysisPage = analysis?.pages[activePage] ?? analysis?.pages[0] ?? null;
   const pageCount = Math.max(blank?.page_count ?? 0, filled?.page_count ?? 0, analysis?.pages.length ?? 0, 1);
   const activeStrokes = strokes.filter((s) => s.pageIndex === activePage).length;
-  const hasCallouts = (analysisPage?.blocks.some((b) => b.kind === 'callout_drawing') ?? false) || strokes.length > 0;
+  const demoStrokeCount = useHandwritingStore((s) =>
+    s.state?.demo_enabled && s.sheetPreview?.page_index === activePage
+      ? s.sheetPreview.strokes_mm.length
+      : 0,
+  );
+  const hasCallouts =
+    (analysisPage?.blocks.some((b) => b.kind === 'callout_drawing') ?? false) ||
+    strokes.length > 0 ||
+    demoStrokeCount > 0;
 
   return (
     <aside className="flex w-[220px] shrink-0 flex-col border-r border-hairline bg-surface">

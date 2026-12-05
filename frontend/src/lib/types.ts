@@ -273,3 +273,249 @@ export interface DrawnStroke {
   kind: 'callout';
   points: Array<[number, number]>; // [x_mm, y_mm], top-left origin
 }
+
+// ---------------------------------------------------------------------------
+// Stage 3: Single-line handwriting engine & Anti-Collision SQLite registry
+// ---------------------------------------------------------------------------
+
+export type ProfileStatus = 'draft' | 'committed' | 'archived';
+
+export interface StyleParams {
+  slant_deg: number;
+  x_height_mm: number;
+  aspect_ratio: number;
+  ascender_scale: number;
+  descender_scale: number;
+  roundness: number;
+  loop_openness: number;
+  hook_size: number;
+  oval_tilt_deg: number;
+  connectivity: number;
+  letter_spacing: number;
+  word_spacing: number;
+  end_of_line_squeeze: number;
+  baseline_wave_amp: number;
+  baseline_wave_freq: number;
+  baseline_slope: number;
+  baseline_jitter: number;
+  tremor_amp: number;
+  tremor_freq: number;
+  hand_noise_amp: number;
+  hand_noise_scale_mm: number;
+  overshoot: number;
+  entry_tail: number;
+  exit_tail: number;
+  capital_scale: number;
+  capital_flourish: number;
+  digit_scale: number;
+  digit_slant_delta: number;
+  fatigue_factor: number;
+  callout_wobble: number;
+  pen_lift_pause_prob: number;
+  size_jitter: number;
+  slant_jitter_deg: number;
+  cp_jitter: number;
+}
+
+export type StyleParamKey = keyof StyleParams;
+
+export interface HandwritingProfile {
+  id: string;
+  name: string;
+  status: ProfileStatus;
+  created_at: string;
+  updated_at: string;
+  tags: string[];
+  seed: number;
+  is_locked: boolean;
+  notes: string;
+  sample_preview_svg: string;
+  style: StyleParams;
+  allograph_weights: Record<string, Record<string, number>>;
+  allograph_signature: Record<string, string>;
+  feature_vector: number[];
+  archetype: string;
+  uniqueness_score: number;
+  nearest_profile_id: string | null;
+  nearest_profile_name: string | null;
+  nearest_distance: number | null;
+  has_collision_warning: boolean;
+  min_uniqueness_distance: number;
+}
+
+export interface UniquenessInfo {
+  uniqueness_score: number;
+  nearest_profile_id: string | null;
+  nearest_profile_name: string | null;
+  nearest_distance: number | null;
+  has_collision_warning: boolean;
+  compared_against: number;
+  generation_ms: number;
+  label_ru: string;
+}
+
+export interface GenerateProfileRequest {
+  name?: string | null;
+  archetype?: string | null;
+  candidates?: number;
+  min_uniqueness_distance?: number;
+  seed?: number | null;
+}
+
+export interface GenerateProfileResponse {
+  profile: HandwritingProfile;
+  uniqueness: UniquenessInfo;
+}
+
+export interface ProfilePatchRequest {
+  name?: string | null;
+  tags?: string[] | null;
+  notes?: string | null;
+  is_locked?: boolean | null;
+  status?: ProfileStatus | null;
+  style?: Partial<StyleParams> | null;
+  allograph_signature?: Record<string, string> | null;
+  allograph_weights?: Record<string, Record<string, number>> | null;
+}
+
+export interface CommitProfileRequest {
+  project_name?: string;
+  pages_count?: number;
+  action?: 'apply' | 'save' | 'export' | 'restore';
+}
+
+export interface ProfileUsageEntry {
+  id: number;
+  profile_id: string;
+  project_name: string;
+  used_at: string;
+  pages_count: number;
+  action: string;
+}
+
+export interface ProfileListResponse {
+  profiles: HandwritingProfile[];
+  total: number;
+  committed_count: number;
+}
+
+export interface RenderTextRequest {
+  profile_id?: string | null;
+  profile?: HandwritingProfile | null;
+  style_override?: Partial<StyleParams> | null;
+  text: string;
+  x_mm?: number;
+  baseline_y_mm?: number;
+  max_width_mm?: number;
+  line_pitch_mm?: number;
+  max_lines?: number;
+  ink_color?: string;
+  pen_width_mm?: number;
+  flatten_tolerance_mm?: number;
+  page_index?: number;
+}
+
+export interface StrokeMetrics {
+  pen_down_mm: number;
+  pen_up_mm: number;
+  lift_count: number;
+  stroke_count: number;
+  point_count: number;
+  char_count: number;
+  line_count: number;
+  elapsed_ms: number;
+  bbox_mm: BBoxMm | null;
+}
+
+export interface SynthesizedLine {
+  line_index: number;
+  text: string;
+  x0_mm: number;
+  x1_mm: number;
+  baseline_y_mm: number;
+  bbox_mm: BBoxMm;
+  stroke_indices: number[];
+}
+
+export interface RenderTextResponse {
+  profile_id: string;
+  strokes_mm: PointMm[][];
+  lines: SynthesizedLine[];
+  svg: string;
+  metrics: StrokeMetrics;
+  missing_chars: string[];
+}
+
+export interface DemoSheetRequest {
+  profile_id?: string | null;
+  profile?: HandwritingProfile | null;
+  page_index?: number;
+  include_table?: boolean;
+  float_above_line_mm?: number;
+  ink_color?: string;
+  pen_width_mm?: number;
+  seed_salt?: number;
+}
+
+export interface DemoSheetResponse {
+  profile_id: string;
+  profile_name: string;
+  page_index: number;
+  width_mm: number;
+  height_mm: number;
+  strokes_mm: PointMm[][];
+  lines: SynthesizedLine[];
+  svg: string;
+  metrics: StrokeMetrics;
+  float_above_line_mm: number;
+}
+
+export interface ArchetypeOption {
+  id: string;
+  label: string;
+}
+
+export interface AllographOption {
+  id: string;
+  label: string;
+}
+
+export interface HandwritingStateResponse {
+  active_profile_id: string | null;
+  active_profile: HandwritingProfile | null;
+  demo_enabled: boolean;
+  include_table: boolean;
+  float_above_line_mm: number;
+  ink_color: string;
+  pen_width_mm: number;
+  style_bounds: Record<string, [number, number]>;
+  style_defaults: StyleParams;
+  style_descriptions_ru: Record<string, string>;
+  archetypes: ArchetypeOption[];
+  signature_chars: string[];
+  allograph_options: Record<string, AllographOption[]>;
+}
+
+export interface DemoStatePatch {
+  demo_enabled?: boolean;
+  include_table?: boolean;
+  float_above_line_mm?: number;
+  ink_color?: string;
+  pen_width_mm?: number;
+  project_name?: string;
+}
+
+export interface ProfileBackup {
+  format: 'inkflow-profiles-backup';
+  version: number;
+  exported_at: string;
+  profiles: HandwritingProfile[];
+  usage: ProfileUsageEntry[];
+}
+
+export interface RestoreBackupResponse {
+  imported: number;
+  updated: number;
+  usage_imported: number;
+  total_committed: number;
+}

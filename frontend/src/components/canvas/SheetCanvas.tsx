@@ -8,13 +8,16 @@ import {
   Minus,
   MousePointer2,
   MoveUpRight,
+  PenLine,
   Plus,
   Redo2,
+  RefreshCw,
   SquareDashed,
   Undo2,
   X,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { useHandwritingStore } from '../../store/useHandwritingStore';
 import { CSS_PX_PER_MM, clamp, formatMm } from '../../lib/units';
 import { INK_PRESETS } from '../../lib/ink';
 import { BLOCK_KIND_META } from '../../lib/blockMeta';
@@ -85,6 +88,16 @@ export function SheetCanvas() {
   const canUndo = useAppStore((s) => s.past.length > 0);
   const canRedo = useAppStore((s) => s.future.length > 0);
   const pushToast = useAppStore((s) => s.pushToast);
+  const setActiveTab = useAppStore((s) => s.setActiveTab);
+
+  const demoEnabled = useHandwritingStore((s) => s.state?.demo_enabled ?? false);
+  const includeTable = useHandwritingStore((s) => s.state?.include_table ?? true);
+  const floatAboveLine = useHandwritingStore((s) => s.state?.float_above_line_mm ?? 1.15);
+  const hwActiveProfile = useHandwritingStore((s) => s.state?.active_profile ?? null);
+  const sheetPreview = useHandwritingStore((s) => s.sheetPreview);
+  const sheetLoading = useHandwritingStore((s) => s.sheetLoading);
+  const patchDemo = useHandwritingStore((s) => s.patchDemo);
+  const rerollSheet = useHandwritingStore((s) => s.rerollSheet);
 
   const analysisPage = analysis?.pages[activePage] ?? analysis?.pages[0] ?? null;
   const sourceDoc = blank ?? filled;
@@ -164,6 +177,30 @@ export function SheetCanvas() {
   const selectedBlock = useMemo(
     () => analysisPage?.blocks.find((b) => b.id === selectedBlockId) ?? null,
     [analysisPage, selectedBlockId],
+  );
+  const activeSheetPreview =
+    demoEnabled && sheetPreview && sheetPreview.page_index === activePage ? sheetPreview : null;
+  const demoChains = useMemo(() => activeSheetPreview?.strokes_mm ?? [], [activeSheetPreview]);
+  const demoPaths = useMemo(() => demoChains.map((pts) => polylineToPath(pts)), [demoChains]);
+  const showInkLayer = layers.handwriting.visible;
+  const trajectoryChains = useMemo(
+    () =>
+      showInkLayer
+        ? [
+            ...demoChains,
+            ...(showVectorCallouts ? calloutBlocks.flatMap((b) => b.strokes_mm) : []),
+            ...pageStrokes.map((s) => s.points),
+          ]
+        : [],
+    [showInkLayer, demoChains, showVectorCallouts, calloutBlocks, pageStrokes],
+  );
+  const penUpSegments = useMemo(
+    () =>
+      trajectoryChains.slice(1).map((pts, i) => {
+        const prev = trajectoryChains[i][trajectoryChains[i].length - 1];
+        return [prev, pts[0]] as const;
+      }),
+    [trajectoryChains],
   );
 
   const hairlineMm = 1 / (CSS_PX_PER_MM * zoom);
@@ -310,6 +347,16 @@ export function SheetCanvas() {
             <span className="tnum">Исключено: {exclusions.length}</span>
             <X size={12} strokeWidth={2} />
           </button>
+        )}
+        {demoEnabled && (
+          <div className="glass pointer-events-auto flex h-7 items-center gap-1.5 rounded-full border border-accent/25 px-2.5 text-[11.5px] text-accent shadow-sm">
+            {sheetLoading ? (
+              <Loader2 size={12.5} strokeWidth={1.9} className="animate-spin-slow" />
+            ) : (
+              <PenLine size={12.5} strokeWidth={1.9} />
+            )}
+            <span>Синтез КРН-2.1{activeSheetPreview ? ` · ${activeSheetPreview.lines.length} строк` : ''}</span>
+          </div>
         )}
       </div>
 
@@ -594,6 +641,9 @@ export function SheetCanvas() {
               strokeLinecap="round"
               strokeLinejoin="round"
             >
+              {demoPaths.map((d, i) => (
+                <path key={`demo-${i}`} d={d} data-demo-stroke={i} />
+              ))}
               {showVectorCallouts &&
                 calloutBlocks.map((blk) =>
                   blk.strokes_mm.map((poly, i) => (
@@ -628,54 +678,36 @@ export function SheetCanvas() {
           )}
 
           {/* Layer 6: Plotter trajectory (Pen Up dashed grey + start/finish markers) */}
-          {layers.trajectory.visible && !holdingOriginal && (pageStrokes.length > 0 || calloutBlocks.length > 0) && (
+          {layers.trajectory.visible && !holdingOriginal && trajectoryChains.length > 0 && (
             <g id="layer-trajectory" opacity={layers.trajectory.opacity}>
-              {(() => {
-                const chains: PointMm[][] = [
-                  ...(showVectorCallouts ? calloutBlocks.flatMap((b) => b.strokes_mm) : []),
-                  ...pageStrokes.map((s) => s.points),
-                ];
-                return (
-                  <>
-                    {chains.slice(1).map((pts, i) => {
-                      const prev = chains[i][chains[i].length - 1];
-                      const next = pts[0];
-                      return (
-                        <line
-                          key={i}
-                          x1={prev[0]}
-                          y1={prev[1]}
-                          x2={next[0]}
-                          y2={next[1]}
-                          stroke="#8E8E93"
-                          strokeWidth={hairlineMm}
-                          strokeDasharray={`${1.2 / zoom} ${0.9 / zoom}`}
-                        />
-                      );
-                    })}
-                    {chains.length > 0 && (
-                      <>
-                        <circle
-                          cx={chains[0][0][0]}
-                          cy={chains[0][0][1]}
-                          r={1.1}
-                          fill="#34C759"
-                          stroke="#FFFFFF"
-                          strokeWidth={hairlineMm}
-                        />
-                        <circle
-                          cx={chains[chains.length - 1].at(-1)![0]}
-                          cy={chains[chains.length - 1].at(-1)![1]}
-                          r={1.1}
-                          fill="#FF3B30"
-                          stroke="#FFFFFF"
-                          strokeWidth={hairlineMm}
-                        />
-                      </>
-                    )}
-                  </>
-                );
-              })()}
+              {penUpSegments.map(([prev, next], i) => (
+                <line
+                  key={i}
+                  x1={prev[0]}
+                  y1={prev[1]}
+                  x2={next[0]}
+                  y2={next[1]}
+                  stroke="#8E8E93"
+                  strokeWidth={hairlineMm}
+                  strokeDasharray={`${1.2 / zoom} ${0.9 / zoom}`}
+                />
+              ))}
+              <circle
+                cx={trajectoryChains[0][0][0]}
+                cy={trajectoryChains[0][0][1]}
+                r={1.1}
+                fill="#34C759"
+                stroke="#FFFFFF"
+                strokeWidth={hairlineMm}
+              />
+              <circle
+                cx={trajectoryChains[trajectoryChains.length - 1].at(-1)![0]}
+                cy={trajectoryChains[trajectoryChains.length - 1].at(-1)![1]}
+                r={1.1}
+                fill="#FF3B30"
+                stroke="#FFFFFF"
+                strokeWidth={hairlineMm}
+              />
             </g>
           )}
 
@@ -786,6 +818,86 @@ export function SheetCanvas() {
             style={{ '--fill': `${wipePercent}%` } as React.CSSProperties}
           />
           <span className="text-[11px] text-secondary">После</span>
+        </div>
+      )}
+
+      {/* Bottom-left: synthesized KRN demo sheet controls */}
+      {demoEnabled && (
+        <div
+          data-testid="demo-sheet-panel"
+          className="glass absolute bottom-4 left-4 z-20 w-[252px] rounded-[14px] border border-hairline p-3 shadow-card"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-secondary">Демо-заполнение</p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('handwriting')}
+                className="mt-0.5 block max-w-[170px] truncate text-left text-[12.5px] font-semibold text-primary hover:text-accent"
+                title="Открыть редактор почерка"
+              >
+                {activeSheetPreview?.profile_name ?? hwActiveProfile?.name ?? 'Почерк'}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => void patchDemo({ demo_enabled: false })}
+              aria-label="Скрыть демо-заполнение"
+              title="Скрыть синтезированный текст с листа"
+              className="rounded-[7px] p-1 text-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-primary"
+            >
+              <X size={14} strokeWidth={1.9} />
+            </button>
+          </div>
+          <div className="mt-2 flex items-center justify-between gap-2 text-[11.5px]">
+            <span className="text-secondary">Над линией «___»</span>
+            <span className="tnum font-medium text-primary">+{floatAboveLine.toFixed(2)} мм</span>
+          </div>
+          <input
+            type="range"
+            aria-label="Подъём почерка над линией"
+            min={-0.3}
+            max={2.0}
+            step={0.05}
+            value={floatAboveLine}
+            onChange={(e) => void patchDemo({ float_above_line_mm: Number(e.target.value) })}
+            className="mac-slider mt-1"
+            style={
+              { '--fill': `${((floatAboveLine + 0.3) / 2.3) * 100}%` } as React.CSSProperties
+            }
+          />
+          <div className="mt-2 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void rerollSheet()}
+              disabled={sheetLoading}
+              className="inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-hairline bg-surface px-2 text-[11.5px] font-medium text-primary transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-60"
+              title="Пересчитать вариативность штрихов тем же почерком (seed_salt)"
+            >
+              <RefreshCw size={12} strokeWidth={1.9} className={sheetLoading ? 'animate-spin-slow' : ''} />
+              Другой разброс
+            </button>
+            <button
+              type="button"
+              onClick={() => void patchDemo({ include_table: !includeTable })}
+              aria-pressed={includeTable}
+              className={cn(
+                'h-7 rounded-[8px] border px-2 text-[11.5px] font-medium transition-colors',
+                includeTable
+                  ? 'border-accent/40 bg-accent-soft/60 text-accent'
+                  : 'border-hairline bg-surface text-secondary hover:text-primary',
+              )}
+            >
+              Таблица
+            </button>
+          </div>
+          {activeSheetPreview && (
+            <p className="tnum mt-2 text-[10.5px] leading-snug text-secondary">
+              {activeSheetPreview.metrics.stroke_count} штрихов · перо вниз{' '}
+              {(activeSheetPreview.metrics.pen_down_mm / 1000).toFixed(2)} м · вверх{' '}
+              {(activeSheetPreview.metrics.pen_up_mm / 1000).toFixed(2)} м
+            </p>
+          )}
         </div>
       )}
 

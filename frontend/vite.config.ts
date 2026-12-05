@@ -11,6 +11,10 @@ export default defineConfig({
     port: 5173,
     // Allow Arena / E2B preview hosts (https://{port}-{sandboxId}.e2b.app)
     allowedHosts: true,
+    // Vite 6 answers preflight OPTIONS itself with a localhost-only default; permit preview origin too.
+    cors: {
+      origin: [/^https:\/\/[a-zA-Z0-9-]+\.e2b\.app$/, /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/],
+    },
     proxy: {
       '/api': {
         target: apiTarget,

@@ -11,7 +11,9 @@ import {
   Sun,
   Upload,
 } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { useAppStore } from '../../store/useAppStore';
+import { useHandwritingStore } from '../../store/useHandwritingStore';
 import type { AppTab } from '../../lib/types';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { IconButton } from '../ui/IconButton';
@@ -42,6 +44,42 @@ export function TopToolbar() {
   const exporting = useAppStore((s) => s.exporting);
   const backendStatus = useAppStore((s) => s.backendStatus);
   const appVersion = useAppStore((s) => s.health?.version);
+  const blankId = useAppStore((s) => s.blank?.document_id ?? null);
+  const filledId = useAppStore((s) => s.filled?.document_id ?? null);
+
+  const hwInit = useHandwritingStore((s) => s.init);
+  const activeProfile = useHandwritingStore((s) => s.state?.active_profile ?? null);
+  const committedCount = useHandwritingStore((s) => s.committedCount);
+  const saving = useHandwritingStore((s) => s.saving);
+  const dirty = useHandwritingStore((s) => s.dirty);
+  const wasExporting = useRef(false);
+
+  useEffect(() => {
+    if (backendStatus === 'online') void hwInit();
+  }, [backendStatus, hwInit]);
+
+  useEffect(() => {
+    if (backendStatus !== 'online') return;
+    const justExported = wasExporting.current && !exporting;
+    wasExporting.current = exporting;
+    if (blankId || filledId || justExported) {
+      const hw = useHandwritingStore.getState();
+      if (hw.initialized) {
+        void hw.refreshState(false);
+        void hw.loadProfiles();
+      }
+    }
+  }, [backendStatus, blankId, filledId, exporting]);
+
+  const collision = activeProfile?.has_collision_warning ?? false;
+  const score = activeProfile ? Math.round(activeProfile.uniqueness_score) : null;
+  const uniquenessTitle = activeProfile
+    ? `${activeProfile.name} · ${activeProfile.status === 'draft' ? 'черновик' : 'зафиксирован'}\n` +
+      (activeProfile.nearest_profile_name && activeProfile.nearest_distance !== null
+        ? `Ближайший в БД: «${activeProfile.nearest_profile_name}», расстояние ${activeProfile.nearest_distance.toFixed(3)} (порог ${activeProfile.min_uniqueness_distance.toFixed(2)})`
+        : 'Первый профиль — эталонов для сравнения пока нет') +
+      `\nИспользованных почерков в SQLite: ${committedCount}`
+    : 'Профиль создастся автоматически при загрузке документа или во вкладке «Почерки»';
 
   return (
     <header className="glass relative z-30 flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-hairline px-3">
@@ -98,12 +136,38 @@ export function TopToolbar() {
       <div className="flex flex-1 items-center justify-end gap-1">
         <button
           type="button"
+          data-testid="uniqueness-badge"
           onClick={() => setActiveTab('handwriting')}
-          title="Каждый новый документ получает уникальный профиль. Реестр SQLite — Этап 3"
-          className="mr-1 hidden items-center gap-1.5 rounded-full border border-hairline bg-surface/70 px-2.5 py-1 text-[11.5px] text-secondary transition-colors hover:border-success/40 hover:text-primary lg:inline-flex"
+          title={uniquenessTitle}
+          className={cn(
+            'mr-1 hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] transition-colors lg:inline-flex',
+            !activeProfile && 'border-hairline bg-surface/70 text-secondary hover:border-accent/40 hover:text-primary',
+            activeProfile &&
+              !collision &&
+              'border-success/25 bg-success/[0.08] text-success hover:border-success/50',
+            activeProfile &&
+              collision &&
+              'border-warning/35 bg-warning/10 text-warning hover:border-warning/60',
+          )}
         >
-          <span className="h-1.5 w-1.5 rounded-full bg-success" />
-          <span>Новый документ · без повтора</span>
+          <span
+            className={cn(
+              'h-1.5 w-1.5 shrink-0 rounded-full',
+              !activeProfile && 'bg-tertiary',
+              activeProfile && !collision && 'bg-success',
+              activeProfile && collision && 'bg-warning',
+              (saving || dirty) && 'animate-pulse',
+            )}
+          />
+          {activeProfile && score !== null ? (
+            <>
+              <span className="tnum font-medium">{collision ? 'Похож' : `${score}%`}</span>
+              <span className="max-w-[110px] truncate opacity-90">{activeProfile.name.split('·')[0].trim()}</span>
+              <span className="tnum opacity-70">· {committedCount}</span>
+            </>
+          ) : (
+            <span>Новый документ · без повтора</span>
+          )}
         </button>
 
         <IconButton

@@ -1,5 +1,6 @@
-import { Check, Fingerprint, Trash2 } from 'lucide-react';
+import { Check, Fingerprint, RefreshCw, Trash2 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { useHandwritingStore } from '../../store/useHandwritingStore';
 import { PAGE_PRESETS } from '../../lib/units';
 import { INK_PRESETS } from '../../lib/ink';
 import type { InkPreset, PageFormat } from '../../lib/types';
@@ -71,6 +72,11 @@ export function Inspector() {
   const strokes = useAppStore((s) => s.strokes);
   const clearStrokes = useAppStore((s) => s.clearStrokes);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
+  const hwProfile = useHandwritingStore((s) => s.state?.active_profile ?? null);
+  const demoEnabled = useHandwritingStore((s) => s.state?.demo_enabled ?? false);
+  const hwGenerating = useHandwritingStore((s) => s.generating);
+  const generateNew = useHandwritingStore((s) => s.generateNew);
+  const patchDemo = useHandwritingStore((s) => s.patchDemo);
 
   const hasPdf = Boolean(blank || filled);
   const sourcePage = (blank ?? filled)?.pages[0];
@@ -88,21 +94,61 @@ export function Inspector() {
         {/* Handwriting profile status */}
         <section className="border-b border-hairline px-4 py-3.5">
           <div className="flex items-center gap-2.5 rounded-[12px] border border-hairline bg-app/50 p-3">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-success/10 text-success">
+            <div
+              className={cn(
+                'flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]',
+                hwProfile?.has_collision_warning
+                  ? 'bg-warning/10 text-warning'
+                  : 'bg-success/10 text-success',
+              )}
+            >
               <Fingerprint size={17} strokeWidth={1.7} />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-[12.5px] font-medium text-primary">Новый уникальный почерк</p>
-              <p className="text-[11px] leading-snug text-secondary">Профиль создастся без совпадений с БД</p>
+              <p className="truncate text-[12.5px] font-medium text-primary">
+                {hwProfile ? hwProfile.name : 'Новый уникальный почерк'}
+              </p>
+              <p className="tnum text-[11px] leading-snug text-secondary">
+                {hwProfile
+                  ? hwProfile.has_collision_warning
+                    ? 'Похож на профиль из истории'
+                    : `Уникальность ${Math.round(hwProfile.uniqueness_score)}% · ${hwProfile.status === 'draft' ? 'черновик' : 'зафиксирован'}`
+                  : 'Создастся без совпадений с БД'}
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => void generateNew()}
+              disabled={hwGenerating}
+              aria-label="Сгенерировать другой уникальный почерк"
+              title="Сгенерировать другой уникальный почерк"
+              className="rounded-[7px] p-1.5 text-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-accent disabled:opacity-50"
+            >
+              <RefreshCw size={14} strokeWidth={1.9} className={hwGenerating ? 'animate-spin-slow' : ''} />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setActiveTab('handwriting')}
-            className="mt-2 w-full rounded-control border border-hairline bg-surface py-1.5 text-[12px] font-medium text-primary transition-colors hover:bg-[var(--bg-hover)]"
-          >
-            Библиотека и повтор по фото
-          </button>
+          <div className="mt-2 flex gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('handwriting')}
+              className="flex-1 rounded-control border border-hairline bg-surface py-1.5 text-[12px] font-medium text-primary transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              Настроить почерк
+            </button>
+            <button
+              type="button"
+              onClick={() => void patchDemo({ demo_enabled: !demoEnabled })}
+              className={cn(
+                'rounded-control border px-2.5 py-1.5 text-[12px] font-medium transition-colors',
+                demoEnabled
+                  ? 'border-accent/40 bg-accent-soft/60 text-accent'
+                  : 'border-hairline bg-surface text-secondary hover:text-primary',
+              )}
+              title="Заполнить лист «Косилка КРН-2.1» активным почерком"
+            >
+              {demoEnabled ? 'КРН вкл.' : 'Демо КРН'}
+            </button>
+          </div>
         </section>
 
         <SelectedBlockSection />
