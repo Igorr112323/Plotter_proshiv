@@ -92,10 +92,23 @@ def subtract_handwriting(
     brighter = (d_l < -22.0).astype(np.uint8)
     dipole = cv2.dilate(brighter, _ellipse(round(0.20 * s))) & fringe
 
-    strong = ((d_l > 35.0) & (d_e > 30.0) & color_ok & (dipole == 0) & ((fringe == 0) | (d_l > 60.0))).astype(
-        np.uint8
+    # Over saturated non-blue fills (e.g. orange-brown mower shield RGB~[185,82,5]) ballpoint ink
+    # absorbs light toward black (RGB~[24,19,0], dL~+100) instead of adding blue chroma, so chroma
+    # projection onto blue fails. Shifted dark printed edges always have a bright dipole partner
+    # within a stroke width; real deposited ink never brightens nearby pixels.
+    bright_near = cv2.dilate((d_l < -18.0).astype(np.uint8), _ellipse(round(0.30 * s))) > 0
+    absorbed_ink = (
+        chromatic & (d_l > 60.0) & (d_e > 50.0) & (fl[:, :, 0] < 85.0) & (~bright_near) & (dipole == 0)
     )
-    weak = ((d_l > 15.0) & (d_e > 17.0) & color_ok & (dipole == 0)).astype(np.uint8)
+    ink_color_ok = color_ok | absorbed_ink
+
+    strong = (
+        (d_l > 35.0) & (d_e > 30.0) & ink_color_ok & (dipole == 0) & ((fringe == 0) | (d_l > 60.0))
+    ).astype(np.uint8)
+    weak = (
+        ((d_l > 15.0) & (d_e > 17.0) & color_ok & (dipole == 0))
+        | (absorbed_ink & (d_l > 30.0) & (d_e > 28.0))
+    ).astype(np.uint8)
 
     if exclusions:
         strong = _apply_exclusions(strong, exclusions, s)

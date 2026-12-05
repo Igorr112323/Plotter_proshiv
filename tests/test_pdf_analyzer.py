@@ -154,6 +154,37 @@ def test_real_pair_four_block_types_and_baseline_float(real_pair: DocumentAnalys
             assert 0 <= y <= page.height_mm
 
 
+def test_callouts_3_and_4_reach_tips_across_color_boundaries(real_pair: DocumentAnalysis) -> None:
+    """Leader 3 crosses white->orange-brown shield (ink turns near-black); leader 4 ends on blue bar.
+
+    Regression: chroma projection onto blue ink used to truncate leader 3 at the shield border
+    (~x=128.5 mm) because black ink over orange absorbs all channels instead of adding blue chroma.
+    """
+    callouts = [b for b in real_pair.pages[0].blocks if b.kind == "callout_drawing"]
+    leader3 = next(b for b in callouts if b.bbox_mm[0] < 125 and b.bbox_mm[1] > 135)
+    leader4 = next(b for b in callouts if b.bbox_mm[0] > 150)
+
+    # Leader 3 must be ONE unbroken polyline reaching the tip inside the brown shield (~135.1, 138.0)
+    assert len(leader3.strokes_mm) == 1
+    poly3 = leader3.strokes_mm[0]
+    ends3 = [poly3[0], poly3[-1]]
+    assert any(x < 119.0 and y > 145.0 for x, y in ends3)
+    tip3 = next((x, y) for x, y in ends3 if x > 130.0)
+    assert tip3[0] == pytest.approx(135.1, abs=0.35)
+    assert tip3[1] == pytest.approx(138.0, abs=0.35)
+    assert polyline_length_mm(poly3) >= 18.5
+
+    # Leader 4 must reach its tip inside the blue cutter bar (~158.4, 139.6)
+    assert len(leader4.strokes_mm) == 1
+    poly4 = leader4.strokes_mm[0]
+    tip4 = min(poly4, key=lambda p: p[0])
+    assert tip4[0] == pytest.approx(158.43, abs=0.35)
+    assert tip4[1] == pytest.approx(139.64, abs=0.35)
+
+    # No parasitic dipole/orange-shield fragments anywhere inside the shield interior
+    assert real_pair.summary.vectorized_polylines == 3
+
+
 def test_clean_blank_mode_has_layout_without_blocks(analysis_store: AnalysisStore) -> None:
     result = analyze_documents(REAL_BLANK, None, store=analysis_store)
     assert result.mode == "clean_blank"

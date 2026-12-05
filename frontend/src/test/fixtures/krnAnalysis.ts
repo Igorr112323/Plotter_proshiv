@@ -2,10 +2,10 @@ import type { DocumentAnalysis } from '../../lib/types';
 
 /** Trimmed real Stage 2 analysis of samples/blank.pdf + samples/filled.pdf (page 7 KRN-2.1). */
 export const krnAnalysisFixture: DocumentAnalysis = {
-  "analysis_id": "86bb0bc44828",
-  "created_at": "2026-12-05T19:21:34.243671Z",
+  "analysis_id": "f4d4b23e2e7e",
+  "created_at": "2026-12-05T19:49:01.038882Z",
   "mode": "subtract_blank",
-  "elapsed_ms": 2553.34,
+  "elapsed_ms": 2604.82,
   "blank_document_id": null,
   "filled_document_id": null,
   "pages": [
@@ -397,7 +397,7 @@ export const krnAnalysisFixture: DocumentAnalysis = {
           "text": "",
           "strokes_mm": [],
           "component_count": 18,
-          "ink_area_mm2": 114.709,
+          "ink_area_mm2": 114.838,
           "float_above_baseline_mm": 1.143,
           "confidence": 0.95
         },
@@ -497,6 +497,204 @@ export const krnAnalysisFixture: DocumentAnalysis = {
           "strokes_mm": [],
           "component_count": 14,
           "ink_area_mm2": 106.564,
+          "float_above_baseline_mm": 1.08,
+          "confidence": 0.95
+        },
+        {
+          "id": "p0-blk-005-lined_text",
+          "page_index": 0,
+          "kind": "lined_text",
+          "bbox_mm": [
+            31.496,
+            176.911,
+            190.881,
+            183.642
+          ],
+          "line_id": "p0-line-4",
+          "cell_id": null,
+          "section_id": "p0-sec-1",
+          "lines": [
+            {
+              "bbox_mm": [
+                31.496,
+                176.911,
+                190.881,
+                183.642
+              ],
+              "baseline_y_mm": 180.53,
+              "target_line_id": "p0-line-4",
+              "float_above_baseline_mm": 1.207
+            }
+          ],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 24,
+          "ink_area_mm2": 149.242,
+          "float_above_baseline_mm": 1.207,
+          "confidence": 0.95
+        },
+        {
+          "id": "p0-blk-006-lined_text",
+          "page_index": 0,
+          "kind": "lined_text",
+          "bbox_mm": [
+            30.48,
+            181.991,
+            188.976,
+            189.357
+          ],
+          "line_id": "p0-line-5",
+          "cell_id": null,
+          "section_id": "p0-sec-1",
+          "lines": [
+            {
+              "bbox_mm": [
+                30.48,
+                181.991,
+                188.976,
+                189.357
+              ],
+              "baseline_y_mm": 186.373,
+              "target_line_id": "p0-line-5",
+              "float_above_baseline_mm": 1.079
+            }
+          ],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 29,
+          "ink_area_mm2": 151.935,
+          "float_above_baseline_mm": 1.079,
+          "confidence": 0.95
+        },
+        {
+          "id": "p0-blk-007-lined_text",
+          "page_index": 0,
+          "kind": "lined_text",
+          "bbox_mm": [
+            31.496,
+            187.706,
+            190.119,
+            195.072
+          ],
+          "line_id": "p0-line-6",
+          "cell_id": null,
+          "section_id": "p0-sec-1",
+          "lines": [
+            {
+              "bbox_mm": [
+                31.496,
+                187.706,
+                190.119,
+                195.072
+              ],
+              "baseline_y_mm": 191.96,
+              "target_line_id": "p0-line-6",
+              "float_above_baseline_mm": 1.08
+            }
+          ],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 21,
+          "ink_area_mm2": 148.951,
+          "float_above_baseline_mm": 1.08,
+          "confidence": 0.95
+        },
+        {
+          "id": "p0-blk-008-lined_text",
+          "page_index": 0,
+          "kind": "lined_text",
+          "bbox_mm": [
+            31.115,
+            193.167,
+            190.754,
+            200.406
+          ],
+          "line_id": "p0-line-7",
+          "cell_id": null,
+          "section_id": "p0-sec-1",
+          "lines": [
+            {
+              "bbox_mm": [
+                31.115,
+                193.167,
+                190.754,
+                200.406
+              ],
+              "baseline_y_mm": 197.548,
+              "target_line_id": "p0-line-7",
+              "float_above_baseline_mm": 1.207
+            }
+          ],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 15,
+          "ink_area_mm2": 144.08,
+          "float_above_baseline_mm": 1.207,
+          "confidence": 0.95
+        },
+        {
+          "id": "p0-blk-009-lined_text",
+          "page_index": 0,
+          "kind": "lined_text",
+          "bbox_mm": [
+            31.242,
+            199.644,
+            181.102,
+            206.375
+          ],
+          "line_id": "p0-line-8",
+          "cell_id": null,
+          "section_id": "p0-sec-1",
+          "lines": [
+            {
+              "bbox_mm": [
+                31.242,
+                199.644,
+                181.102,
+                206.375
+              ],
+              "baseline_y_mm": 203.263,
+              "target_line_id": "p0-line-8",
+              "float_above_baseline_mm": 1.207
+            }
+          ],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 26,
+          "ink_area_mm2": 137.871,
+          "float_above_baseline_mm": 1.207,
+          "confidence": 0.95
+        },
+        {
+          "id": "p0-blk-010-lined_text",
+          "page_index": 0,
+          "kind": "lined_text",
+          "bbox_mm": [
+            31.369,
+            205.359,
+            105.283,
+            211.201
+          ],
+          "line_id": "p0-line-9",
+          "cell_id": null,
+          "section_id": "p0-sec-1",
+          "lines": [
+            {
+              "bbox_mm": [
+                31.369,
+                205.359,
+                105.283,
+                211.201
+              ],
+              "baseline_y_mm": 208.978,
+              "target_line_id": "p0-line-9",
+              "float_above_baseline_mm": 1.08
+            }
+          ],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 13,
+          "ink_area_mm2": 72.839,
           "float_above_baseline_mm": 1.08,
           "confidence": 0.95
         },
@@ -761,6 +959,174 @@ export const krnAnalysisFixture: DocumentAnalysis = {
           "confidence": 0.88
         },
         {
+          "id": "p0-blk-020-short_label",
+          "page_index": 0,
+          "kind": "short_label",
+          "bbox_mm": [
+            173.101,
+            140.97,
+            174.625,
+            143.637
+          ],
+          "line_id": null,
+          "cell_id": null,
+          "section_id": null,
+          "lines": [],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 1,
+          "ink_area_mm2": 1.597,
+          "float_above_baseline_mm": null,
+          "confidence": 0.88
+        },
+        {
+          "id": "p0-blk-021-short_label",
+          "page_index": 0,
+          "kind": "short_label",
+          "bbox_mm": [
+            118.872,
+            141.986,
+            120.523,
+            144.653
+          ],
+          "line_id": null,
+          "cell_id": null,
+          "section_id": null,
+          "lines": [],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 1,
+          "ink_area_mm2": 1.597,
+          "float_above_baseline_mm": null,
+          "confidence": 0.88
+        },
+        {
+          "id": "p0-blk-022-short_label",
+          "page_index": 0,
+          "kind": "short_label",
+          "bbox_mm": [
+            161.925,
+            152.019,
+            163.322,
+            154.94
+          ],
+          "line_id": null,
+          "cell_id": null,
+          "section_id": null,
+          "lines": [],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 1,
+          "ink_area_mm2": 1.5,
+          "float_above_baseline_mm": null,
+          "confidence": 0.88
+        },
+        {
+          "id": "p0-blk-023-short_label",
+          "page_index": 0,
+          "kind": "short_label",
+          "bbox_mm": [
+            25.654,
+            152.4,
+            27.305,
+            155.194
+          ],
+          "line_id": null,
+          "cell_id": null,
+          "section_id": null,
+          "lines": [],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 1,
+          "ink_area_mm2": 1.113,
+          "float_above_baseline_mm": null,
+          "confidence": 0.96
+        },
+        {
+          "id": "p0-blk-024-short_label",
+          "page_index": 0,
+          "kind": "short_label",
+          "bbox_mm": [
+            75.438,
+            152.654,
+            77.978,
+            155.321
+          ],
+          "line_id": null,
+          "cell_id": null,
+          "section_id": null,
+          "lines": [],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 1,
+          "ink_area_mm2": 2.371,
+          "float_above_baseline_mm": null,
+          "confidence": 0.88
+        },
+        {
+          "id": "p0-blk-025-short_label",
+          "page_index": 0,
+          "kind": "short_label",
+          "bbox_mm": [
+            26.035,
+            159.131,
+            27.813,
+            161.798
+          ],
+          "line_id": null,
+          "cell_id": null,
+          "section_id": null,
+          "lines": [],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 1,
+          "ink_area_mm2": 1.806,
+          "float_above_baseline_mm": null,
+          "confidence": 0.96
+        },
+        {
+          "id": "p0-blk-026-short_label",
+          "page_index": 0,
+          "kind": "short_label",
+          "bbox_mm": [
+            76.2,
+            159.258,
+            78.232,
+            162.052
+          ],
+          "line_id": null,
+          "cell_id": null,
+          "section_id": null,
+          "lines": [],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 1,
+          "ink_area_mm2": 1.742,
+          "float_above_baseline_mm": null,
+          "confidence": 0.88
+        },
+        {
+          "id": "p0-blk-027-short_label",
+          "page_index": 0,
+          "kind": "short_label",
+          "bbox_mm": [
+            75.057,
+            165.608,
+            76.454,
+            168.402
+          ],
+          "line_id": null,
+          "cell_id": null,
+          "section_id": null,
+          "lines": [],
+          "text": "",
+          "strokes_mm": [],
+          "component_count": 1,
+          "ink_area_mm2": 1.532,
+          "float_above_baseline_mm": null,
+          "confidence": 0.88
+        },
+        {
           "id": "p0-blk-015-callout_drawing",
           "page_index": 0,
           "kind": "callout_drawing",
@@ -850,6 +1216,94 @@ export const krnAnalysisFixture: DocumentAnalysis = {
         },
         {
           "id": "p0-blk-018-callout_drawing",
+          "page_index": 0,
+          "kind": "callout_drawing",
+          "bbox_mm": [
+            118.491,
+            137.922,
+            135.255,
+            145.542
+          ],
+          "line_id": null,
+          "cell_id": null,
+          "section_id": null,
+          "lines": [],
+          "text": "",
+          "strokes_mm": [
+            [
+              [
+                118.5545,
+                145.3515
+              ],
+              [
+                119.3165,
+                145.3515
+              ],
+              [
+                119.4435,
+                145.2245
+              ],
+              [
+                123.3805,
+                145.2245
+              ],
+              [
+                123.5075,
+                145.3515
+              ],
+              [
+                124.1425,
+                145.3515
+              ],
+              [
+                125.1585,
+                144.7165
+              ],
+              [
+                125.6665,
+                144.2085
+              ],
+              [
+                126.0475,
+                144.0815
+              ],
+              [
+                126.8095,
+                143.4465
+              ],
+              [
+                127.3175,
+                143.1925
+              ],
+              [
+                128.2065,
+                142.4305
+              ],
+              [
+                128.9685,
+                142.0495
+              ],
+              [
+                129.3495,
+                141.6685
+              ],
+              [
+                133.7945,
+                138.7475
+              ],
+              [
+                135.1915,
+                137.9855
+              ]
+            ]
+          ],
+          "component_count": 1,
+          "ink_area_mm2": 5.226,
+          "float_above_baseline_mm": null,
+          "confidence": 0.92
+        },
+        {
+          "id": "p0-blk-019-callout_drawing",
           "page_index": 0,
           "kind": "callout_drawing",
           "bbox_mm": [
@@ -979,82 +1433,6 @@ export const krnAnalysisFixture: DocumentAnalysis = {
           "ink_area_mm2": 6.532,
           "float_above_baseline_mm": null,
           "confidence": 0.92
-        },
-        {
-          "id": "p0-blk-021-callout_drawing",
-          "page_index": 0,
-          "kind": "callout_drawing",
-          "bbox_mm": [
-            118.491,
-            142.367,
-            128.524,
-            145.542
-          ],
-          "line_id": null,
-          "cell_id": null,
-          "section_id": null,
-          "lines": [],
-          "text": "",
-          "strokes_mm": [
-            [
-              [
-                128.4605,
-                142.4305
-              ],
-              [
-                128.2065,
-                142.4305
-              ],
-              [
-                127.3175,
-                143.1925
-              ],
-              [
-                126.8095,
-                143.4465
-              ],
-              [
-                126.0475,
-                144.0815
-              ],
-              [
-                125.6665,
-                144.2085
-              ],
-              [
-                125.1585,
-                144.7165
-              ],
-              [
-                124.1425,
-                145.3515
-              ],
-              [
-                123.5075,
-                145.3515
-              ],
-              [
-                123.3805,
-                145.2245
-              ],
-              [
-                119.4435,
-                145.2245
-              ],
-              [
-                119.3165,
-                145.3515
-              ],
-              [
-                118.5545,
-                145.3515
-              ]
-            ]
-          ],
-          "component_count": 1,
-          "ink_area_mm2": 3.435,
-          "float_above_baseline_mm": null,
-          "confidence": 0.92
         }
       ],
       "dominant_line_step_mm": 5.6868,
@@ -1087,7 +1465,7 @@ export const krnAnalysisFixture: DocumentAnalysis = {
             1.0
           ]
         ],
-        "elapsed_ms": 66.66
+        "elapsed_ms": 63.78
       },
       "segmentation": {
         "mode": "subtract_blank",
@@ -1097,15 +1475,15 @@ export const krnAnalysisFixture: DocumentAnalysis = {
           175
         ],
         "chromatic_ink": true,
-        "ink_pixels": 110777,
-        "ink_area_mm2": 1786.722,
+        "ink_pixels": 110896,
+        "ink_area_mm2": 1788.642,
         "component_count": 399,
         "excluded_regions": 0
       },
       "artifacts": {
-        "aligned": "/api/analysis/86bb0bc44828/artifact/aligned/0.png",
-        "mask": "/api/analysis/86bb0bc44828/artifact/mask/0.png",
-        "overlay": "/api/analysis/86bb0bc44828/artifact/overlay/0.png"
+        "aligned": "/api/analysis/f4d4b23e2e7e/artifact/aligned/0.png",
+        "mask": "/api/analysis/f4d4b23e2e7e/artifact/mask/0.png",
+        "overlay": "/api/analysis/f4d4b23e2e7e/artifact/overlay/0.png"
       }
     }
   ],
