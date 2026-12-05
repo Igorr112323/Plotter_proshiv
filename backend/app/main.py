@@ -18,6 +18,10 @@ from backend.app.core.config import APP_NAME, get_frontend_dist, get_settings
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     get_settings().ensure_directories()
+    # Pre-warm glyph JSON (1.66 MB) & synthesizer so the first interactive ↻/render stays <150 ms.
+    from backend.app.services.handwriting.synthesizer import get_synthesizer
+
+    get_synthesizer()
     yield
 
 
@@ -42,6 +46,7 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
             "http://localhost:8765",
             "http://127.0.0.1:8765",
         ],
+        allow_origin_regex=r"https://[a-zA-Z0-9-]+\.e2b\.app",
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],

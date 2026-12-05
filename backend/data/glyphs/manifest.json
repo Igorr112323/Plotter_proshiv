@@ -1,0 +1,32 @@
+{
+  "format": "inkflow-glyph-manifest",
+  "version": 1,
+  "units": "normalized: baseline y=0, x-height y=-1, ascender/caps y=-2.05, descender y=+1.05 (Y down)",
+  "custom_override_dir": "{data_dir}/glyphs/*.json",
+  "sets": [
+    {
+      "file": "cyrillic_monoline.json",
+      "set_id": "ru_cursive_base",
+      "title": "Русская пропись — кириллица А–Я, а–я, Ёё",
+      "script": "cyrillic",
+      "chars": 66,
+      "allographs": 166
+    },
+    {
+      "file": "latin_monoline.json",
+      "set_id": "latin_cursive_base",
+      "title": "Латиница A–Z, a–z (рукописная)",
+      "script": "latin",
+      "chars": 52,
+      "allographs": 97
+    },
+    {
+      "file": "digits_symbols_monoline.json",
+      "set_id": "digits_symbols_base",
+      "title": "Цифры 0–9, пунктуация и знаки тетрадей",
+      "script": "symbols",
+      "chars": 40,
+      "allographs": 56
+    }
+  ]
+}

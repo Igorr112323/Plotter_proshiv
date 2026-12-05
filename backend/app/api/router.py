@@ -2,7 +2,15 @@
 
 from fastapi import APIRouter
 
-from backend.app.api.routes import analysis, documents, exports, health, project, settings
+from backend.app.api.routes import (
+    analysis,
+    documents,
+    exports,
+    handwriting,
+    health,
+    project,
+    settings,
+)
 
 api_router = APIRouter(prefix="/api")
 api_router.include_router(health.router)
@@ -10,4 +18,5 @@ api_router.include_router(settings.router)
 api_router.include_router(documents.router)
 api_router.include_router(project.router)
 api_router.include_router(analysis.router)
+api_router.include_router(handwriting.router)
 api_router.include_router(exports.router)

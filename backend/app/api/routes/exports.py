@@ -7,9 +7,11 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
 
+from backend.app.core.config import content_disposition
 from backend.app.core.settings_store import get_settings_store
 from backend.app.models.common import CurrentDocuments
 from backend.app.services.document_store import get_document_store
+from backend.app.services.handwriting.sheet_synthesis import build_active_handwriting_group
 
 router = APIRouter(prefix="/exports", tags=["exports"])
 
@@ -23,6 +25,8 @@ def build_sheet_svg(
     page_index: int,
     include_safe_zone: bool,
     include_guides: bool,
+    *,
+    commit_profile: bool = False,
 ) -> str:
     settings = get_settings_store().get()
     width_mm = settings.page.width_mm
@@ -59,19 +63,12 @@ def build_sheet_svg(
         parts.extend([safe_group, safe_rect, "  </g>"])
     if include_guides:
         parts.append('  <g id="writing-guides" stroke="#D1D1D6" stroke-width="0.15" />')
-    handwriting_group = (
-        '  <g id="handwriting" fill="none" stroke="#1E3F99" stroke-width="0.32" '
-        'stroke-linecap="round" stroke-linejoin="round">'
+    handwriting_group, profile = build_active_handwriting_group(
+        page_index, commit_action="export" if commit_profile else None
     )
-    parts.extend(
-        [
-            handwriting_group,
-            "    <!-- Single-line strokes (mm) are written here by the handwriting engine -->",
-            "  </g>",
-            "</svg>",
-            "",
-        ]
-    )
+    if profile is not None:
+        parts.append(f"  <!-- profile: {profile.name} · id={profile.id} · seed={profile.seed} -->")
+    parts.extend([handwriting_group, "</svg>", ""])
     return "\n".join(parts)
 
 
@@ -80,10 +77,16 @@ async def export_page_svg(
     page: Annotated[int, Query(ge=0)] = 0,
     include_safe_zone: Annotated[bool, Query()] = False,
 ) -> Response:
-    svg = build_sheet_svg(get_document_store().get_current(), page, include_safe_zone, include_guides=True)
+    svg = build_sheet_svg(
+        get_document_store().get_current(),
+        page,
+        include_safe_zone,
+        include_guides=True,
+        commit_profile=True,
+    )
     filename = f"inkflow-page-{page + 1}.svg"
     return Response(
         content=svg.encode("utf-8"),
         media_type="image/svg+xml",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": content_disposition(filename)},
     )

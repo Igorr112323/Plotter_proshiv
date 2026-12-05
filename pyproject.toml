@@ -25,3 +25,5 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101", "SLF001"]
+# Glyph definition tables use # fmt: off so coordinate rows stay aligned and readable
+"backend/app/services/handwriting/glyphs_*.py" = ["E501"]

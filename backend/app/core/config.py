@@ -65,6 +65,18 @@ def get_samples_dir() -> Path:
     return get_bundle_dir() / "samples"
 
 
+def get_glyphs_dir() -> Path:
+    """Locate bundled/repository ``backend/data/glyphs`` monoline glyph sets."""
+    candidates = (
+        get_bundle_dir() / "backend" / "data" / "glyphs",
+        REPO_ROOT / "backend" / "data" / "glyphs",
+    )
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return get_bundle_dir() / "backend" / "data" / "glyphs"
+
+
 def get_default_data_dir() -> Path:
     """OS-specific writable user data directory."""
     env_override = os.environ.get("INKFLOW_DATA_DIR")

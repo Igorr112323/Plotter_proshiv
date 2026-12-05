@@ -13,6 +13,11 @@ from backend.app.core.config import get_samples_dir, get_settings, safe_disk_nam
 from backend.app.models.common import CurrentDocuments, DocumentInfo, DocumentRole
 from backend.app.services.demo_generator import generate_demo_pair
 from backend.app.services.document_store import PdfInspectionError, get_document_store
+from backend.app.services.handwriting.registry import get_profile_registry
+from backend.app.services.handwriting.sheet_synthesis import (
+    get_handwriting_session,
+    reset_handwriting_session,
+)
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -54,7 +59,14 @@ async def upload_document(
                 raise HTTPException(status_code=400, detail="Файл не является PDF (%PDF заголовок не найден)")
 
         store = get_document_store()
+        is_fresh_project = store.get_current().blank is None and store.get_current().filled is None
         info = await asyncio.to_thread(store.register_pdf, tmp_path, role, filename)
+        session = get_handwriting_session()
+        session.extra_blocks.clear()
+        session.project_name = filename.rsplit(".", 1)[0]
+        if is_fresh_project:
+            # New document => new unique handwriting draft by default
+            session.active_profile_id = get_profile_registry().generate().profile.id
         return info
     except PdfInspectionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -70,7 +82,11 @@ async def load_demo_documents() -> CurrentDocuments:
     real_blank = samples / "blank.pdf"
     real_filled = samples / "filled.pdf"
     store = get_document_store()
+    reset_handwriting_session()
+    session = get_handwriting_session()
+    session.active_profile_id = get_profile_registry().generate().profile.id
     if real_blank.is_file() and real_filled.is_file():
+        session.project_name = "Косилка КРН-2.1"
         blank = await asyncio.to_thread(store.register_pdf, real_blank, "blank", "КРН-2.1_пустой_бланк.pdf")
         filled = await asyncio.to_thread(
             store.register_pdf, real_filled, "filled", "КРН-2.1_заполненный_образец.pdf"
@@ -97,4 +113,7 @@ async def delete_document(document_id: str) -> CurrentDocuments:
     store = get_document_store()
     if not store.remove(document_id):
         raise HTTPException(status_code=404, detail="Документ не найден")
-    return store.get_current()
+    current = store.get_current()
+    if current.blank is None and current.filled is None:
+        reset_handwriting_session()
+    return current
