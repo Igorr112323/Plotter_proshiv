@@ -1,0 +1,22 @@
+# InkFlow Studio — runtime dependencies (Python 3.11+)
+fastapi==0.165.2
+uvicorn[standard]==0.55.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+python-multipart==0.0.34
+
+# PDF & Computer Vision
+# PyMuPDF < 2 avoids mandatory onnxruntime / layout extras (~300 MB saved in .exe)
+PyMuPDF==1.26.7
+opencv-python-headless==4.11.0.86
+numpy==2.4.6
+scipy==1.17.1
+scikit-image==0.26.0
+shapely==2.2.0
+pillow==13.0.0
+
+# Desktop shell (Edge WebView2 on Windows 10/11; pulls pythonnet on win32)
+pywebview==6.2.1
+
+# uvloop is POSIX-only
+uvloop==0.23.0; sys_platform != "win32"

@@ -1,0 +1,166 @@
+name: CI & Windows Build
+
+on:
+  push:
+    branches: [main, 'arena/**']
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint-test:
+    name: Lint & Unit Tests (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Ruff (backend)
+        run: |
+          ruff check backend tests
+          ruff format --check backend tests
+
+      - name: Pytest (backend)
+        run: pytest
+
+      - name: Frontend install, lint & unit tests
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm test
+
+      - name: Frontend production build
+        working-directory: frontend
+        run: npm run build
+
+      - name: Desktop entrypoint smoke test (Linux headless)
+        run: python -m backend.main --smoke --smoke-out /tmp/inkflow-smoke.json
+
+  windows-exe:
+    name: Windows .exe (windows-latest)
+    needs: lint-test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Python dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Pytest on Windows (path & encoding checks)
+        shell: pwsh
+        run: pytest
+
+      - name: Build React frontend
+        working-directory: frontend
+        shell: pwsh
+        run: |
+          npm ci
+          npm run build
+
+      - name: PyInstaller (single-file .exe + onedir)
+        shell: pwsh
+        run: pyinstaller --noconfirm --clean InkFlowStudio.spec
+
+      - name: Smoke test frozen Windows executable
+        shell: pwsh
+        run: |
+          $smokeOut = Join-Path $PWD 'dist\smoke-result.json'
+          $proc = Start-Process -FilePath '.\dist\InkFlowStudio\InkFlowStudio.exe' `
+            -ArgumentList @('--smoke', '--smoke-out', "`"$smokeOut`"") -Wait -PassThru
+          if ($proc.ExitCode -ne 0 -or -not (Test-Path $smokeOut)) {
+            throw "Frozen .exe smoke test failed with exit code $($proc.ExitCode)"
+          }
+          $report = Get-Content $smokeOut -Raw | ConvertFrom-Json
+          if (-not $report.frontend_ok -or $report.health.status -ne 'ok') {
+            throw "Smoke report invalid: $($report | ConvertTo-Json -Compress)"
+          }
+          Write-Host "Frozen smoke OK: $($report.health.app_name) v$($report.health.version)"
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          Compress-Archive -Path '.\dist\InkFlowStudio\*' `
+            -DestinationPath '.\dist\InkFlowStudio-portable-win-x64.zip' -Force
+
+      - name: Optional Inno Setup installer (if available on runner)
+        shell: pwsh
+        run: |
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($iscc) {
+            & $iscc '.\packaging\installer.iss'
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+          } else {
+            Write-Host 'Inno Setup not installed on runner — skipping installer (portable .exe + .zip ready)'
+          }
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: InkFlowStudio-Windows-x64
+          path: |
+            dist/InkFlowStudio.exe
+            dist/InkFlowStudio-portable-win-x64.zip
+            dist/InkFlowStudio-Setup.exe
+            dist/smoke-result.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release (on v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/InkFlowStudio.exe
+            dist/InkFlowStudio-portable-win-x64.zip
+            dist/InkFlowStudio-Setup.exe
+          fail_on_unmatched_files: false

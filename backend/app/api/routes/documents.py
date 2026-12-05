@@ -1,0 +1,90 @@
+"""PDF upload, structural inspection and demo fixture loading."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse
+
+from backend.app.core.config import get_settings, safe_disk_name
+from backend.app.models.common import CurrentDocuments, DocumentInfo, DocumentRole
+from backend.app.services.demo_generator import generate_demo_pair
+from backend.app.services.document_store import PdfInspectionError, get_document_store
+
+router = APIRouter(prefix="/documents", tags=["documents"])
+
+_PDF_MAGIC = b"%PDF-"
+
+
+@router.get("/current", response_model=CurrentDocuments)
+async def get_current_documents() -> CurrentDocuments:
+    return get_document_store().get_current()
+
+
+@router.post("/upload", response_model=DocumentInfo, status_code=status.HTTP_201_CREATED)
+async def upload_document(
+    role: Annotated[DocumentRole, Query(description="blank — пустой шаблон, filled — заполненный образец")],
+    file: Annotated[UploadFile, File()],
+) -> DocumentInfo:
+    settings = get_settings()
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    filename = file.filename or f"{role}.pdf"
+    if not filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Поддерживаются только файлы .pdf")
+
+    incoming_dir = settings.data_dir / "cache" / "uploads"
+    incoming_dir.mkdir(parents=True, exist_ok=True)
+    tmp_path = incoming_dir / f"upload_{role}_{safe_disk_name(filename, role)}.part"
+    written = 0
+    try:
+        with tmp_path.open("wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                written += len(chunk)
+                if written > max_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Файл больше {settings.max_upload_mb} МБ",
+                    )
+                out.write(chunk)
+        with tmp_path.open("rb") as head_check:
+            if not head_check.read(5).startswith(_PDF_MAGIC):
+                raise HTTPException(status_code=400, detail="Файл не является PDF (%PDF заголовок не найден)")
+
+        store = get_document_store()
+        info = await asyncio.to_thread(store.register_pdf, tmp_path, role, filename)
+        return info
+    except PdfInspectionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+        await file.close()
+
+
+@router.post("/demo", response_model=CurrentDocuments)
+async def load_demo_documents() -> CurrentDocuments:
+    """Generate (or reuse) the demo blank + raster-filled pair and load both."""
+    demo_dir = get_settings().data_dir / "cache" / "demo"
+    artifacts = await asyncio.to_thread(generate_demo_pair, demo_dir)
+    store = get_document_store()
+    blank = await asyncio.to_thread(store.register_pdf, artifacts.blank_pdf, "blank", "demo_blank.pdf")
+    filled = await asyncio.to_thread(store.register_pdf, artifacts.filled_pdf, "filled", "demo_filled.pdf")
+    return CurrentDocuments(blank=blank, filled=filled)
+
+
+@router.get("/{document_id}/preview/{page_index}.png")
+async def get_page_preview(document_id: str, page_index: int) -> FileResponse:
+    path = get_document_store().get_preview_path(document_id, page_index)
+    if path is None or not path.is_file():
+        raise HTTPException(status_code=404, detail="Превью страницы не найдено")
+    return FileResponse(Path(path), media_type="image/png", headers={"Cache-Control": "no-cache"})
+
+
+@router.delete("/{document_id}", response_model=CurrentDocuments)
+async def delete_document(document_id: str) -> CurrentDocuments:
+    store = get_document_store()
+    if not store.remove(document_id):
+        raise HTTPException(status_code=404, detail="Документ не найден")
+    return store.get_current()

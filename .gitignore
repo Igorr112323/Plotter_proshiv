@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+.venv-build/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# PyInstaller / build outputs
+build/
+dist/
+*.spec.bak
+*.manifest
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/*.tsbuildinfo
+*.tsbuildinfo
+npm-debug.log*
+
+# Generated local artifacts & user data
+local-data/
+samples/generated/
+*.corrupted.json
+.smoke-out/
+
+# OS & editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# Sandbox / Arena scratch
+.arena/
