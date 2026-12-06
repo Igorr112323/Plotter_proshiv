@@ -104,9 +104,18 @@ def draw_mm_strokes(
     color: tuple[int, int, int] = INK_BGR,
     width_mm: float = 0.38,
 ) -> None:
-    thickness = max(1, round(width_mm * px_per_mm))
-    for pts in mm_to_px(strokes, px_per_mm=px_per_mm, ox_px=ox_px, oy_px=oy_px):
-        cv2.polylines(img, [pts], False, color, thickness, cv2.LINE_AA)
+    from backend.app.services.handwriting.raster_ink import draw_physical_ink
+
+    draw_physical_ink(
+        img,
+        strokes,
+        px_per_mm=px_per_mm,
+        ox_px=ox_px,
+        oy_px=oy_px,
+        color=color,
+        width_mm=width_mm,
+        opacity=1.0,
+    )
 
 
 def downsample(img: np.ndarray, factor: int) -> np.ndarray:

@@ -631,3 +631,27 @@ def test_generated_profiles_use_cursive_packs_and_fixed_pdf_pen(tmp_path: Path) 
             assert restored.ink_opacity == 0.88
     finally:
         registry.close()
+
+
+def test_audit_raster_uses_physical_line_diameter() -> None:
+    import sys
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        from render_handwriting_audit import draw_mm_strokes
+
+        for scale in (8.35, 12.76):
+            image = np.full((120, 500, 3), 255, dtype=np.uint8)
+            y_mm = 60 / scale
+            draw_mm_strokes(
+                image,
+                [[(4.0, y_mm), (40.0, y_mm)]],
+                px_per_mm=scale,
+                color=(0, 0, 0),
+                width_mm=0.21,
+            )
+            column = image[:, int(20 * scale), 2].astype(float)
+            equivalent_mm = float(np.sum((255 - column) / 255) / scale)
+            assert equivalent_mm == pytest.approx(0.21, abs=0.03)
+    finally:
+        sys.path.pop(0)

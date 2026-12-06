@@ -53,24 +53,18 @@ def draw_pen(
     opacity: float = 0.92,
 ) -> None:
     """Anti-aliased physical pen rendering honoring tip width (mm) and ink opacity."""
-    if not strokes:
-        return
-    layer = img.copy()
-    ox = -box_mm[0] * px_per_mm
-    oy = -box_mm[1] * px_per_mm
-    thickness = max(1, round(width_mm * px_per_mm))
-    bgr = hex_to_bgr(ink_color)
-    for st in strokes:
-        if len(st) < 2:
-            continue
-        pts = np.round(np.asarray(st, dtype=np.float64) * px_per_mm + [ox, oy]).astype(np.int32)
-        cv2.polylines(layer, [pts], False, bgr, thickness, cv2.LINE_AA)
-    mask = np.any(layer != img, axis=2)
-    if opacity >= 0.999:
-        img[mask] = layer[mask]
-    else:
-        blended = cv2.addWeighted(layer, opacity, img, 1.0 - opacity, 0.0)
-        img[mask] = blended[mask]
+    from backend.app.services.handwriting.raster_ink import draw_physical_ink
+
+    draw_physical_ink(
+        img,
+        strokes,
+        px_per_mm=px_per_mm,
+        ox_px=-box_mm[0] * px_per_mm,
+        oy_px=-box_mm[1] * px_per_mm,
+        color=hex_to_bgr(ink_color),
+        width_mm=width_mm,
+        opacity=opacity,
+    )
 
 
 def blank_with_pen(
