@@ -106,6 +106,10 @@
 - [`docs/previews/audit_5_profiles.png`](docs/previews/audit_5_profiles.png) — 5 сгенерированных уникальных почерков на строках 5.69 мм;
 - [`docs/previews/audit_repeats_and_sheet.png`](docs/previews/audit_repeats_and_sheet.png) — повторы `нн/мм/111`, `ВОМ`, `ам-ал-им-оя-шл`, увеличение 2.2× и полный лист поверх `samples/blank.pdf`.
 
+## Этап 4.6: текущая проверка прописи
+
+Единое документное перо калибруется по заполненному PDF; скелеты `scan_student` пересобраны с исправленным обходом узлов. Предварительный визуальный аудит можно воспроизвести командой `python scripts/render_cursive_gate.py`. Аудит пока **не пройден**: интервалы и связки в словах требуют доработки, проверка мелкого текста таблицы и итоговые сравнительные изображения ещё не завершены.
+
 ## Что уже работает (Этап 4.5 — Human Handwriting Engine v2)
 
 Модуль `backend/app/services/handwriting/{pack_models,font_importer,pack_sources,pack_store,human_kinematics,hybrid,synth_pack,online_export}.py` + REST `/api/handwriting/packs/*` + «Студия баз почерка» на вкладке «Почерки»:
