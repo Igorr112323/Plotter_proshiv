@@ -16,6 +16,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from html import escape
+from typing import Any
 
 import numpy as np
 
@@ -356,6 +357,27 @@ class HandwritingSynthesizer:
         Uses the exact same glyph resolution/advances as ``render`` so multi-slot section
         reflow (short first line after a printed label, full-width following lines) is exact.
         """
+        v2 = self._v2_renderer(profile)
+        if v2 is not None:
+            from backend.app.services.handwriting.human_kinematics import resolve_fatigue
+            from backend.app.services.handwriting.noise import contextual_seed
+
+            fat = resolve_fatigue(
+                profile.style,
+                0.7,
+                contextual_seed(profile.seed, page_index, 0xF47),
+            )
+            missing: set[str] = set()
+            lines = v2.plan_words(
+                normalize_text(text).replace("\n", " "),
+                page_index=page_index,
+                seed_salt=seed_salt,
+                fatigue=fat,
+                missing=missing,
+            )
+            plans = [wp for ln in lines for wp in ln]
+            space_w = profile.style.word_spacing * profile.style.x_height_mm
+            return [(wp.text, wp.natural_w) for wp in plans], space_w
         clean = normalize_text(text).replace("\n", " ")
         words = [w for w in clean.split(" ") if w]
         missing: set[str] = set()
@@ -366,6 +388,19 @@ class HandwritingSynthesizer:
         space_w = profile.style.word_spacing * profile.style.x_height_mm
         return out, space_w
 
+    def _v2_renderer(self, profile: HandwritingProfile) -> Any | None:
+        if profile.engine_version < 2 or not profile.base_pack_id:
+            return None
+        try:
+            from backend.app.services.handwriting.hybrid import resolve_profile_pack
+            from backend.app.services.handwriting.pack_store import get_pack_store
+            from backend.app.services.handwriting.synth_pack import PackTextRenderer
+
+            pack = resolve_profile_pack(profile, get_pack_store())
+        except (FileNotFoundError, OSError, ValueError):
+            return None  # missing user-imported pack -> honest Stage 3 legacy fallback
+        return PackTextRenderer(pack, profile)
+
     def render(
         self,
         profile: HandwritingProfile,
@@ -373,6 +408,37 @@ class HandwritingSynthesizer:
         *,
         seed_salt: int = 0,
     ) -> RenderTextResponse:
+        from backend.app.services.handwriting.pack_models import resolve_effective_pen
+
+        preset, pen_w, ink_col, pen_op = resolve_effective_pen(
+            profile,
+            pen_preset=req.pen_preset,
+            pen_width_mm=req.pen_width_mm,
+            ink_color=req.ink_color,
+            ink_opacity=req.ink_opacity,
+            fields_set=req.model_fields_set,
+        )
+        req = req.model_copy(
+            update={
+                "pen_preset": preset,
+                "pen_width_mm": pen_w,
+                "ink_color": ink_col,
+                "ink_opacity": pen_op,
+            }
+        )
+        v2 = self._v2_renderer(profile)
+        if v2 is not None:
+            return v2.render(req, seed_salt=seed_salt)
+        return self.render_v1(profile, req, seed_salt=seed_salt)
+
+    def render_v1(
+        self,
+        profile: HandwritingProfile,
+        req: RenderTextRequest,
+        *,
+        seed_salt: int = 0,
+    ) -> RenderTextResponse:
+        """Stage 3 procedural engine — kept verbatim for legacy DB profiles & rare symbols."""
         t0 = time.perf_counter()
         style = profile.style
         text = normalize_text(req.text)
@@ -576,7 +642,9 @@ class HandwritingSynthesizer:
             req.x_mm + req.max_width_mm,
             req.baseline_y_mm + 2.0,
         )
-        svg = strokes_to_standalone_svg(all_strokes, bbox, req.ink_color, req.pen_width_mm, pad_mm=1.5)
+        svg = strokes_to_standalone_svg(
+            all_strokes, bbox, req.ink_color, req.pen_width_mm, pad_mm=1.5, opacity=req.ink_opacity
+        )
         return RenderTextResponse(
             profile_id=profile.id,
             strokes_mm=[[(round(x, 4), round(y, 4)) for x, y in s] for s in all_strokes if len(s) >= 2],
@@ -926,10 +994,11 @@ def strokes_to_svg_group(
 def strokes_to_standalone_svg(
     strokes: list[list[PointMm]],
     bbox: tuple[float, float, float, float],
-    ink_color: str = "#1E3F99",
-    pen_width_mm: float = 0.36,
+    ink_color: str = "#1D3C96",
+    pen_width_mm: float = 0.27,
     *,
     pad_mm: float = 1.0,
+    opacity: float = 1.0,
 ) -> str:
     x0, y0, x1, y1 = bbox
     vx = x0 - pad_mm
@@ -937,7 +1006,12 @@ def strokes_to_standalone_svg(
     vw = max(1.0, (x1 - x0) + 2.0 * pad_mm)
     vh = max(1.0, (y1 - y0) + 2.0 * pad_mm)
     group = strokes_to_svg_group(
-        strokes, ink_color=ink_color, pen_width_mm=pen_width_mm, group_id="preview-ink", indent="  "
+        strokes,
+        ink_color=ink_color,
+        pen_width_mm=pen_width_mm,
+        group_id="preview-ink",
+        indent="  ",
+        opacity=opacity,
     )
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vx:.2f} {vy:.2f} {vw:.2f} {vh:.2f}" '

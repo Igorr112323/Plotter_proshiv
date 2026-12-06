@@ -32,6 +32,7 @@ from backend.app.services.handwriting.models import (
     SynthesizedLine,
 )
 from backend.app.services.handwriting.noise import rng_for
+from backend.app.services.handwriting.pack_models import resolve_effective_pen, resolve_pen_params
 from backend.app.services.handwriting.registry import get_profile_registry
 from backend.app.services.handwriting.synthesizer import (
     compute_metrics,
@@ -190,6 +191,9 @@ def gravity_profile_view(
             return profile
         return profile.model_copy(update={"style": st.model_copy(update={"x_height_mm": round(xh, 4)})})
 
+    if profile.engine_version >= 2 and profile.base_pack_id:
+        return _gravity_profile_view_v2(profile, line_pitch_mm, cfg, xh)
+
     # Fit the full vertical envelope (ascenders + caps + descenders + noise) into the grid pitch
     # on a transient view copy: x_height stays ~1.82 mm on 5.69 mm KRN rules while extreme
     # profile proportions (asc 1.35 / cap 1.25 / desc 1.35) are tucked so rows never collide.
@@ -216,6 +220,67 @@ def gravity_profile_view(
     return profile.model_copy(update={"style": st.model_copy(update=update)})
 
 
+def _gravity_profile_view_v2(
+    profile: HandwritingProfile,
+    line_pitch_mm: float,
+    cfg: BaselineGravityConfig,
+    xh: float,
+) -> HandwritingProfile:
+    """Pack-aware vertical fit for Human Handwriting Engine v2 (real pack metrics + drift budget)."""
+    st = profile.style
+    cap_h, asc_h, desc_h = 1.65, 1.60, 0.55
+    try:
+        from backend.app.services.handwriting.hybrid import (
+            measure_pack_envelope,
+            resolve_profile_pack,
+        )
+        from backend.app.services.handwriting.pack_store import get_pack_store
+
+        pack = resolve_profile_pack(profile, get_pack_store())
+        cap_h, asc_h, desc_h = measure_pack_envelope(pack)
+    except (FileNotFoundError, OSError, ValueError):
+        pass
+
+    h_max = 1.17  # hard upper clip of AR(1) size factor × WordEnvelope in synth_pack
+    wave = min(st.baseline_wave_amp, 0.05) if line_pitch_mm < 6.2 else st.baseline_wave_amp
+    slope = st.baseline_slope
+    if line_pitch_mm < 6.2:
+        # Inside tight ruled grids a real hand keeps lines parallel to the printed rules
+        slope = float(max(-0.003, min(0.003, slope)))
+    size_scale = min(1.0, max(0.55, xh / 2.3))
+    wrist_max = 1.5 * 0.75 * 0.35 * (0.75 + 0.5 * wave / 0.45) * size_scale
+    page_amp = min(0.22, max(0.02, min(st.hand_noise_amp, 0.12) * 1.35))
+    # Two adjacent rows can bow toward each other simultaneously
+    # +0.22 foot breathing, +0.40 word micro-slope across longest words (~18 mm * 0.021 * 2 rows)
+    drift = 2.0 * (wrist_max + page_amp + wave) + 0.22 + 0.40 + abs(slope) * 150.0
+    gap = max(0.32, drift + cfg.baseline_jitter_mm + 0.10)
+    avail = max(2.2, line_pitch_mm - gap)
+    top_nat = max(cap_h, asc_h) * h_max
+    bot_nat = desc_h * h_max
+    desc_share = min(0.34, max(0.15, bot_nat / max(1e-3, top_nat + bot_nat)))
+    desc_budget = min(1.95, avail * desc_share)
+    asc_budget = max(1.1, avail - desc_budget)
+    desc_fit = max(0.48, desc_budget / max(0.2, xh * h_max * desc_h))
+    desc_s = min(st.descender_scale, desc_fit)
+    asc_fit = max(0.45, (asc_budget / max(0.2, xh * h_max) - 1.0) / max(0.15, asc_h - 1.0))
+    asc_s = min(st.ascender_scale, asc_fit)
+    cap_fit = max(0.55, asc_budget / max(0.2, xh * h_max * (1.0 + (cap_h - 1.0) * asc_s)))
+    cap_s = min(st.capital_scale, cap_fit)
+
+    update = {
+        "x_height_mm": round(xh, 4),
+        "baseline_wave_amp": round(wave, 4),
+        "baseline_slope": round(slope, 5),
+        "hand_noise_amp": round(min(st.hand_noise_amp, 0.08), 4),
+        "ascender_scale": round(asc_s, 4),
+        "descender_scale": round(desc_s, 4),
+        "capital_scale": round(cap_s, 4),
+    }
+    if all(abs(getattr(st, k) - v) < 1e-4 for k, v in update.items()):
+        return profile
+    return profile.model_copy(update={"style": st.model_copy(update=update)})
+
+
 def line_gravity_jitter(
     cfg: BaselineGravityConfig, *, profile_seed: int, line_index: int, seed_salt: int = 0
 ) -> float:
@@ -228,6 +293,16 @@ def line_gravity_jitter(
 
 def render_demo_sheet(profile: HandwritingProfile, req: DemoSheetRequest) -> DemoSheetResponse:
     t0 = time.perf_counter()
+    eff_preset, pen_w, eff_color, pen_op = resolve_effective_pen(
+        profile,
+        pen_preset=req.pen_preset,
+        pen_width_mm=req.pen_width_mm,
+        ink_color=req.ink_color,
+        ink_opacity=req.ink_opacity,
+        fields_set=req.model_fields_set,
+    )
+    if eff_color != req.ink_color or eff_preset != req.pen_preset:
+        req = req.model_copy(update={"ink_color": eff_color, "pen_preset": eff_preset})
     width_mm, height_mm, lines, tables, step_mm = get_page_layout(req.page_index)
     cfg = resolve_gravity_config(req)
     eff_profile = gravity_profile_view(profile, step_mm, cfg)
@@ -281,7 +356,7 @@ def render_demo_sheet(profile: HandwritingProfile, req: DemoSheetRequest) -> Dem
                 line_pitch_mm=step_mm,
                 max_lines=1,
                 ink_color=req.ink_color,
-                pen_width_mm=req.pen_width_mm,
+                pen_width_mm=pen_w,
                 page_index=req.page_index,
             ),
             seed_salt=req.seed_salt + i * 13,
@@ -311,7 +386,7 @@ def render_demo_sheet(profile: HandwritingProfile, req: DemoSheetRequest) -> Dem
                             line_pitch_mm=step_mm,
                             max_lines=1,
                             ink_color=req.ink_color,
-                            pen_width_mm=req.pen_width_mm * 0.94,
+                            pen_width_mm=pen_w * 0.94,
                             page_index=req.page_index,
                         ),
                         seed_salt=req.seed_salt + 500 + cell.col * 50 + r * 7,
@@ -327,7 +402,12 @@ def render_demo_sheet(profile: HandwritingProfile, req: DemoSheetRequest) -> Dem
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width_mm:.3f}mm" height="{height_mm:.3f}mm" '
         f'viewBox="0 0 {width_mm:.3f} {height_mm:.3f}">\n'
-        + strokes_to_svg_group(all_strokes, ink_color=req.ink_color, pen_width_mm=req.pen_width_mm)
+        + strokes_to_svg_group(
+            all_strokes,
+            ink_color=req.ink_color,
+            pen_width_mm=pen_w,
+            opacity=pen_op,
+        )
         + "\n</svg>"
     )
     return DemoSheetResponse(
@@ -353,8 +433,10 @@ class HandwritingSession:
     demo_enabled: bool = False
     use_pipeline: bool = True
     include_table: bool = True
-    ink_color: str = "#1E3F99"
-    pen_width_mm: float = 0.36
+    ink_color: str = "#1D3C96"
+    pen_width_mm: float = 0.27
+    pen_preset: str = "ballpoint"
+    ink_opacity: float = 0.92
     seed_salt: int = 0
     project_name: str = "Без названия"
     extra_blocks: dict[int, list[RenderTextRequest]] = field(default_factory=dict)
@@ -415,7 +497,7 @@ def build_active_handwriting_group(
         pipeline_page = get_pipeline_store().get_page(page_index) if _session.use_pipeline else None
         if p is None and pipeline_page is None:
             empty_group = (
-                '  <g id="handwriting" fill="none" stroke="#1E3F99" stroke-width="0.32" '
+                '  <g id="handwriting" fill="none" stroke="#1D3C96" stroke-width="0.27" '
                 'stroke-linecap="round" stroke-linejoin="round" />'
             )
             return empty_group, None
@@ -430,6 +512,8 @@ def build_active_handwriting_group(
                     include_table=_session.include_table,
                     ink_color=_session.ink_color,
                     pen_width_mm=_session.pen_width_mm,
+                    pen_preset=_session.pen_preset,
+                    ink_opacity=_session.ink_opacity,
                     seed_salt=_session.seed_salt,
                 ),
             )
@@ -446,10 +530,14 @@ def build_active_handwriting_group(
             )
             if committed is not None:
                 p = committed
+        _, eff_w, eff_op = resolve_pen_params(
+            _session.pen_preset, _session.pen_width_mm, _session.ink_opacity
+        )
         group = strokes_to_svg_group(
             strokes,
             ink_color=_session.ink_color,
-            pen_width_mm=_session.pen_width_mm,
+            pen_width_mm=eff_w,
             group_id="handwriting",
+            opacity=eff_op,
         )
         return group, p

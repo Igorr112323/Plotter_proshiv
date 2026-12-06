@@ -14,6 +14,8 @@ from backend.app.services import document_store as document_store_module
 from backend.app.services.baseline_gravity.store import reset_pipeline_store
 from backend.app.services.demo_generator import DemoArtifacts, generate_demo_pair
 from backend.app.services.handwriting.glyphs import reset_glyph_library_cache
+from backend.app.services.handwriting.hybrid import clear_hybrid_cache
+from backend.app.services.handwriting.pack_store import reset_pack_store_for_tests
 from backend.app.services.handwriting.registry import reset_profile_registry
 from backend.app.services.handwriting.sheet_synthesis import reset_handwriting_session
 from backend.app.services.handwriting.synthesizer import reset_synthesizer_cache
@@ -47,6 +49,8 @@ def isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterat
     reset_handwriting_session()
     reset_synthesizer_cache()
     reset_glyph_library_cache()
+    reset_pack_store_for_tests()
+    clear_hybrid_cache()
     reset_ocr_service()
     reset_ocr_settings_store()
     reset_key_vault()
@@ -57,6 +61,8 @@ def isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterat
     reset_handwriting_session()
     reset_synthesizer_cache()
     reset_glyph_library_cache()
+    reset_pack_store_for_tests()
+    clear_hybrid_cache()
     reset_ocr_service()
     reset_ocr_settings_store()
     reset_key_vault()

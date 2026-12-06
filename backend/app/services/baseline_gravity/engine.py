@@ -180,10 +180,11 @@ def _pack_at_squeeze(
             widths[slot] = needed
             idx += 1
         elif needed * sq <= avail:
+            # Use remaining squeeze headroom instead of flushing on the first word past 100%;
+            # advance only when the NEXT word would breach `sq` (render pushback guards v1).
             lines[slot].append(word)
             widths[slot] = needed
             idx += 1
-            slot += 1
         else:
             slot += 1
     return lines, idx >= len(words)
@@ -1190,7 +1191,16 @@ class PagePipelineEngine:
                 elif shelf is not None:
                     target_left = shelf_digit_x(shelf, ink_w, b.bbox_mm)
                     dx = target_left - bb[0]
-            dy = (b.target_baseline_mm - res.lines[0].baseline_y_mm) if cfg.enabled else 0.0
+            # Align by actual ink foot: descender-free short labels (digits 1..6) sit their exact
+            # ink bottom on the target baseline — identical to the vectorize branch (`ry_bot`).
+            if not any(c in "уУрРфФцЦщЩдДзЗ" for c in txt):
+                all_y = [p[1] for st in res.strokes_mm for p in st]
+                modal_foot = float(max(all_y)) if all_y else res.lines[0].baseline_y_mm
+            else:
+                modal_foot = estimate_strokes_baseline_mm(
+                    res.strokes_mm, fallback_y_mm=res.lines[0].baseline_y_mm
+                )
+            dy = (b.target_baseline_mm - modal_foot) if cfg.enabled else 0.0
             b.strokes_mm = [[(round(x + dx, 4), round(y + dy, 4)) for x, y in st] for st in res.strokes_mm]
 
 
@@ -1208,11 +1218,15 @@ def rebuild_existing_pipeline_pages() -> list[int]:
         return []
     engine = get_pipeline_engine()
     done: list[int] = []
+    import logging
+
+    log = logging.getLogger(__name__)
     for p in pages:
         try:
             engine.rebuild_page(p)
             done.append(p)
         except (ValueError, IndexError):
+            log.exception("rebuild_existing_pipeline_pages failed on page %s", p)
             continue
     return done
 

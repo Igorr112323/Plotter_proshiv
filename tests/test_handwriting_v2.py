@@ -1,0 +1,607 @@
+"""Stage 4.5 acceptance tests: Human Handwriting Engine v2 (StrokePacks, kinematics, REST, export)."""
+
+from __future__ import annotations
+
+import io
+import json
+import sqlite3
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from fontTools.ttLib import TTFont
+from scipy.spatial import cKDTree
+
+from backend.app.services.handwriting.human_kinematics import (
+    AR1Process,
+    LineKinematics,
+    WordEnvelope,
+    resolve_fatigue,
+)
+from backend.app.services.handwriting.hybrid import resolve_profile_pack
+from backend.app.services.handwriting.models import (
+    GenerateProfileRequest,
+    HandwritingProfile,
+    ProfilePatchRequest,
+    RenderTextRequest,
+    StyleParams,
+)
+from backend.app.services.handwriting.online_export import (
+    offsets_to_strokes,
+    read_online_jsonl,
+    read_online_npz,
+    sample_from_strokes,
+    strokes_to_offsets,
+    write_online_jsonl,
+    write_online_npz,
+)
+from backend.app.services.handwriting.pack_models import (
+    PEN_PRESETS,
+    REQUIRED_KRN_CHARS,
+    resolve_effective_pen,
+)
+from backend.app.services.handwriting.pack_store import get_pack_store
+from backend.app.services.handwriting.registry import SCHEMA_VERSION, ProfileRegistry
+from backend.app.services.handwriting.synth_pack import PackTextRenderer
+from backend.app.services.handwriting.synthesizer import get_synthesizer
+
+ROOT = Path(__file__).resolve().parents[1]
+HANDWRITING_FONTS = ROOT / "backend" / "data" / "fonts" / "handwriting"
+BUNDLED_PACKS = ROOT / "backend" / "data" / "strokepacks"
+NEUCHA_TTF = HANDWRITING_FONTS / "neucha" / "Neucha-Regular.ttf"
+
+
+def _v2_profile(pack_id: str = "bellota_italic", **style_kw: float) -> HandwritingProfile:
+    return HandwritingProfile(
+        id="v2-test",
+        name="v2-test",
+        seed=1337,
+        style=StyleParams(**style_kw),
+        base_pack_id=pack_id,
+    )
+
+
+# --- 1. Built-in packs: 101/101 KRN coverage & manifest hygiene -----------------
+
+
+def test_all_12_builtin_packs_cover_101_of_101_krn_chars() -> None:
+    store = get_pack_store()
+    infos = store.list_packs()
+    assert len(infos) == 12
+    total_bytes = 0
+    for info in infos:
+        pack = store.get(info.pack_id)
+        missing = sorted(set(REQUIRED_KRN_CHARS) - set(pack.glyphs))
+        assert missing == [], f"{info.pack_id} missing KRN chars: {missing}"
+        assert all(len(v) >= 1 for v in pack.glyphs.values())
+        npz_path = store.path_for(info.pack_id)
+        assert npz_path is not None
+        total_bytes += npz_path.stat().st_size
+    # Entire 12-pack font wardrobe stays under 1 MB on disk
+    assert total_bytes < 1_000_000, f"packs too heavy: {total_bytes}"
+    manifest = json.loads((BUNDLED_PACKS / "manifest.json").read_text(encoding="utf-8"))
+    entries = manifest["packs"] if isinstance(manifest, dict) else manifest
+    assert len(entries) == 12
+
+
+# --- 2. Importers: TTF / WOFF2 / SVG single-line / Hershey JHF / Plotterm -------
+
+
+def test_ttf_and_woff2_importer_roundtrip() -> None:
+    from backend.app.services.handwriting.font_importer import import_stroke_pack
+
+    raw_ttf = NEUCHA_TTF.read_bytes()
+    pack_ttf = import_stroke_pack(raw_ttf, filename="Neucha-Regular.ttf", pack_id="test_neucha_ttf")
+
+    font = TTFont(io.BytesIO(raw_ttf))
+    font.flavor = "woff2"
+    buf = io.BytesIO()
+    font.save(buf)
+    pack_woff2 = import_stroke_pack(buf.getvalue(), filename="Neucha.woff2", pack_id="test_neucha_w2")
+
+    for pack in (pack_ttf, pack_woff2):
+        # Neucha.ttf has no '×' glyph natively; REST import fills it from donor to reach 101/101
+        missing = (set(REQUIRED_KRN_CHARS) - {"×"}) - set(pack.glyphs)
+        assert not missing, f"Neucha native import missing KRN: {sorted(missing)}"
+        assert set(pack.glyphs) == set(pack_ttf.glyphs)
+    # Geometry of «н» matches between TTF and WOFF2 after identical RDP simplification
+    pts_ttf = np.asarray([p for st in pack_ttf.glyphs["н"][0].strokes for p in st])
+    pts_w2 = np.asarray([p for st in pack_woff2.glyphs["н"][0].strokes for p in st])
+    d1 = cKDTree(pts_ttf).query(pts_w2)[0]
+    d2 = cKDTree(pts_w2).query(pts_ttf)[0]
+    assert max(float(d1.max()), float(d2.max())) < 0.05
+
+
+def test_single_line_svg_font_import_flips_y_and_normalizes_xheight() -> None:
+    from backend.app.services.handwriting.font_importer import import_stroke_pack
+
+    # SVG Y points UP: «н» body occupies y=0..400 (top at +400) -> pack Y down, top at -1.0
+    svg = """<svg xmlns="http://www.w3.org/2000/svg">
+      <defs><font id="t" horiz-adv-x="500">
+        <font-face font-family="SingleTest" units-per-em="1000" ascent="800" descent="-200"/>
+        <glyph unicode="н" horiz-adv-x="500" d="M 80 0 L 80 400 L 420 400 L 420 0"/>
+        <glyph unicode="о" horiz-adv-x="460" d="M 60 200 C 60 400 400 400 400 200 C 400 0 60 0 60 200"/>
+        <glyph unicode="х" horiz-adv-x="480" d="M 80 0 L 400 400 M 400 0 L 80 400"/>
+      </font></defs>
+    </svg>"""
+    pack = import_stroke_pack(svg.encode("utf-8"), filename="single.svg", pack_id="svg_single")
+    assert {"н", "о", "х"} <= set(pack.glyphs)
+    pts = np.asarray([p for st in pack.glyphs["н"][0].strokes for p in st])
+    # Baseline y≈0, x-height top y≈-1
+    assert float(pts[:, 1].max()) == pytest.approx(0.0, abs=0.08)
+    assert float(pts[:, 1].min()) == pytest.approx(-1.0, abs=0.08)
+
+
+def test_hershey_jhf_cyrillic_import() -> None:
+    from backend.app.services.handwriting.font_importer import import_stroke_pack
+
+    def jhf_line(gid: int, pts: list[tuple[int, int]]) -> str:
+        left, right = -9, 9
+        data = chr(ord("R") + left) + chr(ord("R") + right)
+        for x, y_up in pts:  # parser negates file Y -> Y-down (top +10 in file becomes y=-1)
+            data += chr(ord("R") + x + left) + chr(ord("R") + y_up)
+        return f"{gid:05d}{len(pts) + 1:03d}{data}"
+
+    # 2251='а'..2264='н', 2265='о', 2272='х'
+    text = "\n".join(
+        [
+            jhf_line(2264, [(-6, 0), (-6, 10), (0, 10), (6, 10), (6, 0)]),  # н
+            jhf_line(2272, [(-6, 0), (-6, 10), (0, 10), (6, 10), (6, 0)]),  # х body
+            jhf_line(2251, [(-5, 0), (-5, 10), (0, 10), (5, 10), (5, 0)]),  # а probe
+        ]
+    )
+    pack = import_stroke_pack(text.encode("ascii"), filename="cyr.jhf", pack_id="jhf_cyr")
+    assert {"а", "н", "х"} <= set(pack.glyphs)
+    st = pack.glyphs["н"][0].strokes[0]
+    pts = np.asarray(st)
+    assert float(pts[:, 1].max() - pts[:, 1].min()) == pytest.approx(1.0, abs=0.08)
+    # Hershey Y-up input (10 is above 0) must become Y-down: top negative, foot on baseline ~0
+    assert float(pts[:, 1].min()) < -0.85
+    assert float(pts[:, 1].max()) == pytest.approx(0.0, abs=0.10)
+
+
+def test_plotterm_dict_importer_produces_krn_glyphs() -> None:
+    from backend.app.services.handwriting.pack_sources import plotterm_dict_to_pack
+
+    raw = json.loads((HANDWRITING_FONTS / "plotterm" / "gost_a.json").read_text(encoding="utf-8"))
+    pack = plotterm_dict_to_pack(raw, pack_id="gost_test", name_ru="ГОСТ тест")
+    missing = set(REQUIRED_KRN_CHARS) - set(pack.glyphs)
+    assert len(missing) == 0, f"ГОСТ А native missing: {sorted(missing)}"
+    assert pack.info.connected is False
+
+
+# --- 3. Human kinematics: AR(1) > 0, >6% x-height spread, taper, wrist ----------
+
+
+def test_ar1_size_process_has_positive_autocorrelation_and_gt6pct_xheight_spread() -> None:
+    store = get_pack_store()
+    prof = _v2_profile(
+        "bellota_italic",
+        size_variability=0.085,
+        word_taper=0.0,  # isolate pure AR(1) from word-envelope taper
+        spacing_variability=0.35,
+        baseline_wave_amp=0.0,
+    )
+    renderer = PackTextRenderer(store.get("bellota_italic"), prof)
+    # 40 words x 6 lowercase letters = 240 sequential letters on one line plan
+    text = " ".join(["молоко"] * 40)
+    lines = renderer.plan_words(
+        text,
+        page_index=0,
+        seed_salt=7,
+        fatigue=resolve_fatigue(prof.style, 0.2, seed=1),
+        missing=set(),
+    )
+    chars = [pc for wp in lines[0] for pc in wp.chars]
+    sizes = np.asarray([pc.size_f for pc in chars])
+    assert len(sizes) == 240
+    rms_spread = float(np.std(sizes))
+    assert rms_spread > 0.06, f"x-height RMS spread {rms_spread:.4f} <= 6%"
+    ac1 = float(np.corrcoef(sizes[:-1], sizes[1:])[0, 1])
+    assert ac1 > 0.25, f"lag-1 size autocorrelation {ac1:.3f} <= 0.25"
+
+    # Spacing AR(1): factor out deterministic 0.55 ligature pull-in (depends on next glyph's anatomy)
+    sp_stream = np.asarray(
+        [
+            pc.gap_after_mm / (0.55 if chars[i + 1].connect_from_prev else 1.0)
+            for i, pc in enumerate(chars[:-1])
+        ]
+    )
+    assert float(np.std(sp_stream) / np.mean(sp_stream)) > 0.15
+    gap_ac1 = float(np.corrcoef(sp_stream[:-1], sp_stream[1:])[0, 1])
+    assert gap_ac1 > 0.20, f"spacing AR(1) lag-1 {gap_ac1:.3f} <= 0.20"
+    # Raw air-gaps also vary substantially across the line (never a mechanical grid)
+    raw_gaps = np.asarray([pc.gap_after_mm for pc in chars[:-1]])
+    assert float(np.std(raw_gaps) / np.mean(raw_gaps)) > 0.12
+
+    # Direct stationary AR(1) sanity: empirical lag-1 close to rho, variance ~1
+    proc = AR1Process(0.65, seed=99)
+    z = proc.sample(4000)
+    assert 0.55 < float(np.corrcoef(z[:-1], z[1:])[0, 1]) < 0.75
+    assert float(np.std(z)) == pytest.approx(1.0, abs=0.08)
+
+
+def test_word_envelope_tapers_long_words_and_wrist_arc_grounded_at_pen_down() -> None:
+    rng = np.random.default_rng(5)
+    env = WordEnvelope(12, taper=0.18, hurry=0.2, rng=rng)
+    first = float(env.at(0))
+    last = float(env.at(11))
+    assert first > 1.12, f"word onset not enlarged: {first:.3f}"
+    assert last < 0.92, f"word tail not tapered: {last:.3f}"
+    assert first > last + 0.18
+
+    kin = LineKinematics(
+        seed=42, x_start_mm=31.3, style=StyleParams(), fatigue=resolve_fatigue(StyleParams(), 0.1, seed=3)
+    )
+    assert float(kin.wrist_arc_mm(31.3)) == pytest.approx(0.0, abs=1e-9)
+    kin.ground_for_width(2.0)  # isolated single digit: forearm barely moves
+    arc_short = float(abs(kin.wrist_arc_mm(33.0)))
+    assert arc_short < 0.08
+
+
+# --- 4. Repeated characters never clone: нн / мм / сс / 11 -----------------------
+
+
+@pytest.mark.parametrize("word", ["нн", "мм", "сс", "11", "скошенной", "сумма", "россия", "111"])
+def test_repeated_adjacent_chars_are_not_clones(word: str) -> None:
+    store = get_pack_store()
+    prof = _v2_profile("bellota_italic", size_variability=0.08, word_taper=0.10)
+    renderer = PackTextRenderer(store.get("bellota_italic"), prof)
+    # Find first adjacent identical pair in word
+    idx = next(i for i in range(len(word) - 1) if word[i] == word[i + 1])
+    sub = word[idx : idx + 2]
+    lines = renderer.plan_words(
+        sub,
+        page_index=0,
+        seed_salt=11,
+        fatigue=resolve_fatigue(prof.style, 0.3, seed=2),
+        missing=set(),
+    )
+    c0, c1 = lines[0][0].chars[:2]
+    # Either allograph alternates, or kinematics (size/slant/foot breathing) differs
+    same_variant = c0.allo.id == c1.allo.id
+    kin_delta = max(
+        abs(c0.sy - c1.sy),
+        abs(c0.tan_slant - c1.tan_slant) * prof.style.x_height_mm,
+        abs(c0.foot_drop_mm - c1.foot_drop_mm),
+    )
+    assert (not same_variant) or kin_delta > 0.02, f"{sub}: identical variant & kinematics"
+
+    # Rendered 2D ink inside each letter's cell differs measurably (Chamfer distance)
+    synth = get_synthesizer()
+    res = synth.render(
+        prof, RenderTextRequest(profile_id=prof.id, text=sub, x_mm=0.0, baseline_y_mm=10.0), seed_salt=11
+    )
+    all_pts = np.asarray([p for st in res.strokes_mm for p in st])
+    x_split = 0.5 * ((c0.ox + c0.rel_right_mm) + (c1.ox + c1.rel_left_mm))
+    p0 = all_pts[all_pts[:, 0] < x_split]
+    p1 = all_pts[all_pts[:, 0] >= x_split]
+    assert len(p0) >= 4 and len(p1) >= 4
+    # Align centroids to remove horizontal advance shift
+    p0c = p0 - p0.mean(axis=0)
+    p1c = p1 - p1.mean(axis=0)
+    chamfer = max(
+        float(cKDTree(p0c).query(p1c)[0].mean()),
+        float(cKDTree(p1c).query(p0c)[0].mean()),
+    )
+    assert chamfer > 0.03, f"{sub}: rendered repeats look cloned (chamfer={chamfer:.4f} mm)"
+
+
+# --- 5. Hybrid packs: up to 3 family-compatible donors & deleted-pack fallback --
+
+
+def test_hybrid_accepts_three_compatible_donors_and_rejects_incompatible(tmp_path: Path) -> None:
+    reg = ProfileRegistry(tmp_path / "profiles.db")
+    try:
+        prof = reg.generate(GenerateProfileRequest(seed=77, candidates=24)).profile
+        patched = reg.patch(
+            prof.id,
+            ProfilePatchRequest(
+                base_pack_id="bellota_italic",
+                donor_pack_ids=["caveat", "bad_script", "propis"],
+            ),
+        )
+        assert patched is not None
+        assert len(patched.donor_pack_ids) == 3
+        assert len(patched.hybrid_mix) == 3
+        assert sum(patched.hybrid_mix) <= 0.65 + 1e-6
+        pack = resolve_profile_pack(patched, get_pack_store())
+        assert set(REQUIRED_KRN_CHARS) <= set(pack.glyphs)
+
+        with pytest.raises(ValueError, match="несовместимы"):
+            reg.patch(
+                patched.id,
+                ProfilePatchRequest(donor_pack_ids=["gost_a"]),
+            )
+    finally:
+        reg.close()
+
+
+def test_deleted_user_pack_falls_back_to_v2_balsamiq_not_v1() -> None:
+    prof = _v2_profile("nonexistent_user_pack_xyz", size_variability=0.08)
+    synth = get_synthesizer()
+    assert synth._v2_renderer(prof) is not None, "deleted pack must stay on v2 fallback"
+    pack = resolve_profile_pack(prof, get_pack_store())
+    assert pack.info.pack_id.startswith("balsamiq_italic")
+    res = synth.render(
+        prof, RenderTextRequest(profile_id=prof.id, text="Косилка 540 об/мин", max_width_mm=150.0)
+    )
+    assert res.strokes_mm
+    assert res.missing_chars == []
+
+
+# --- 6. SQLite schema v1 -> v2 migration ----------------------------------------
+
+
+def test_v1_sqlite_database_migrates_to_v2_preserving_legacy_profile(tmp_path: Path) -> None:
+    db = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(db))
+    try:
+        # Exact Stage 3 schema WITHOUT v2_json and with user_version=1
+        conn.executescript(
+            """
+            PRAGMA user_version = 1;
+            CREATE TABLE profiles (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                tags_json TEXT NOT NULL,
+                seed INTEGER NOT NULL,
+                is_locked INTEGER NOT NULL DEFAULT 0,
+                notes TEXT NOT NULL DEFAULT '',
+                sample_preview_svg TEXT NOT NULL DEFAULT '',
+                archetype TEXT NOT NULL DEFAULT 'school',
+                style_json TEXT NOT NULL,
+                allograph_weights_json TEXT NOT NULL,
+                allograph_signature_json TEXT NOT NULL,
+                feature_vector_json TEXT NOT NULL,
+                uniqueness_score REAL NOT NULL DEFAULT 100.0,
+                nearest_profile_id TEXT,
+                nearest_profile_name TEXT,
+                nearest_distance REAL,
+                has_collision_warning INTEGER NOT NULL DEFAULT 0,
+                min_uniqueness_distance REAL NOT NULL DEFAULT 0.55
+            );
+            CREATE TABLE profile_usage (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                profile_id TEXT NOT NULL,
+                project_name TEXT NOT NULL,
+                used_at TEXT NOT NULL,
+                pages_count INTEGER NOT NULL DEFAULT 1,
+                action TEXT NOT NULL DEFAULT 'apply'
+            );
+            CREATE TABLE session_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            """
+        )
+        v1_style = StyleParams().model_dump()
+        for k in ("hurry", "size_variability", "word_taper", "spacing_variability"):
+            v1_style.pop(k)
+        assert len(v1_style) == 34
+        conn.execute(
+            "INSERT INTO profiles VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "legacy-1",
+                "Старый почерк Stage 3",
+                "committed",
+                "2026-11-01T10:00:00+00:00",
+                "2026-11-01T10:00:00+00:00",
+                '["legacy"]',
+                12345,
+                0,
+                "",
+                "",
+                "school",
+                json.dumps(v1_style),
+                "{}",
+                "{}",
+                json.dumps([0.1] * 34),
+                98.0,
+                None,
+                None,
+                None,
+                0,
+                0.55,
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    reg = ProfileRegistry(db)
+    try:
+        ver = int(reg._conn.execute("PRAGMA user_version").fetchone()[0])
+        assert ver == SCHEMA_VERSION == 2
+        cols = {r[1] for r in reg._conn.execute("PRAGMA table_info(profiles)").fetchall()}
+        assert "v2_json" in cols
+        migrated = reg.get("legacy-1")
+        assert migrated is not None
+        assert migrated.engine_version == 1
+        assert migrated.base_pack_id == ""
+        assert len(migrated.feature_vector) == 34
+        assert migrated.pen_preset == "ballpoint"
+        assert migrated.style.hurry == StyleParams().hurry  # new v2 knobs get safe defaults
+
+        # New v2 generation in the migrated DB produces 38-dim feature vectors & commits cleanly
+        fresh = reg.generate(GenerateProfileRequest(seed=99, candidates=24)).profile
+        committed = reg.commit(fresh.id)
+        assert committed is not None
+        assert len(committed.feature_vector) == 38
+        assert committed.base_pack_id != ""
+
+        # Backup / restore roundtrip preserves both legacy v1 and fresh v2 profiles
+        backup = reg.backup()
+        reg2 = ProfileRegistry(tmp_path / "restored.db")
+        try:
+            reg2.restore(backup)
+            assert reg2.get("legacy-1") is not None
+            restored_v2 = reg2.get(committed.id)
+            assert restored_v2 is not None
+            assert restored_v2.base_pack_id == committed.base_pack_id
+            assert restored_v2.personal_letter_bias == committed.personal_letter_bias
+        finally:
+            reg2.close()
+    finally:
+        reg.close()
+
+
+# --- 7. REST API: packs list/preview/import/delete + 409 + 413/415 --------------
+
+
+def test_packs_rest_list_preview_and_builtin_delete_409(client: TestClient) -> None:
+    resp = client.get("/api/handwriting/packs")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["packs"]) == 12
+    assert set(body["pen_presets"]) == {"fine", "ballpoint", "gel", "fineliner"}
+    assert all(p["krn_coverage"] == 101 for p in body["packs"])
+
+    prev = client.get("/api/handwriting/packs/bellota_italic/preview?pen_preset=gel&hurry=0.6")
+    assert prev.status_code == 200
+    pv = prev.json()
+    assert pv["strokes_mm"]
+    assert 'stroke-width="0.38"' in pv["svg"] or "0.38" in pv["svg"]
+
+    blocked = client.delete("/api/handwriting/packs/bellota_italic")
+    assert blocked.status_code == 409
+
+    bad_ext = client.post(
+        "/api/handwriting/packs/import",
+        files={"file": ("malware.exe", b"MZ1234", "application/octet-stream")},
+    )
+    assert bad_ext.status_code == 415
+
+    too_big = client.post(
+        "/api/handwriting/packs/import",
+        files={"file": ("big.ttf", b"\x00" * (20 * 1024 * 1024 + 1), "font/ttf")},
+    )
+    assert too_big.status_code == 413
+
+
+def test_packs_rest_import_use_and_delete_falls_back_cleanly(client: TestClient) -> None:
+    raw_ttf = NEUCHA_TTF.read_bytes()
+    imp = client.post(
+        "/api/handwriting/packs/import",
+        data={"name_ru": "Мой Неуча"},
+        files={"file": ("my_neucha.ttf", raw_ttf, "font/ttf")},
+    )
+    assert imp.status_code == 200, imp.text
+    summary = imp.json()
+    pid_pack = summary["info"]["pack_id"]
+    assert summary["info"]["builtin"] is False
+    assert summary["krn_coverage"] == 101
+
+    gen = client.post("/api/handwriting/profiles/generate", json={"seed": 314, "candidates": 16})
+    assert gen.status_code == 200
+    prof_id = gen.json()["profile"]["id"]
+    patched = client.patch(
+        f"/api/handwriting/profiles/{prof_id}",
+        json={"base_pack_id": pid_pack, "donor_pack_ids": []},
+    )
+    assert patched.status_code == 200, patched.text
+
+    r1 = client.post("/api/handwriting/render", json={"profile_id": prof_id, "text": "Скошенной массы 111"})
+    assert r1.status_code == 200
+    assert r1.json()["strokes_mm"]
+
+    deleted = client.delete(f"/api/handwriting/packs/{pid_pack}")
+    assert deleted.status_code == 200
+    assert client.get(f"/api/handwriting/packs/{pid_pack}/preview").status_code == 404
+
+    # Existing profile referencing deleted pack must still render (v2 fallback, no 500, no missing KRN)
+    r2 = client.post("/api/handwriting/render", json={"profile_id": prof_id, "text": "Скошенной массы 111"})
+    assert r2.status_code == 200
+    body2 = r2.json()
+    assert body2["strokes_mm"] and body2["missing_chars"] == []
+
+
+# --- 8. Pen presets & session/profile sync --------------------------------------
+
+
+def test_pen_presets_explicit_overrides_and_profile_inheritance(client: TestClient) -> None:
+    assert set(PEN_PRESETS) == {"fine", "ballpoint", "gel", "fineliner"}
+    prof = _v2_profile("caveat")
+    prof.pen_preset = "fineliner"
+    prof.pen_width_mm = 0.45
+    prof.ink_color = "#3B2885"
+
+    preset, width, color, opacity = resolve_effective_pen(prof)
+    assert (preset, width, color, opacity) == ("fineliner", 0.45, "#3B2885", 0.96)
+
+    # Explicit pen_preset without width adopts preset tip width; explicit width beats preset
+    p2, w2, _, o2 = resolve_effective_pen(prof, pen_preset="fine", fields_set={"pen_preset"})
+    assert (p2, w2, o2) == ("fine", 0.22, 0.90)
+    _, w3, c3, o3 = resolve_effective_pen(
+        prof,
+        pen_preset="gel",
+        pen_width_mm=0.31,
+        ink_opacity=0.80,
+        fields_set={"pen_preset", "pen_width_mm", "ink_opacity"},
+    )
+    assert (w3, c3, o3) == (0.31, "#3B2885", 0.80)
+
+    # Bare RenderTextRequest inherits profile pen & ink in rendered SVG
+    svg = get_synthesizer().render(prof, RenderTextRequest(profile_id=prof.id, text="Перо")).svg
+    assert "0.45" in svg
+    assert "#3b2885" in svg.lower()
+
+    # PATCH /state switching active profile adopts that profile's pen into session
+    reg_prof = client.post("/api/handwriting/profiles/generate", json={"seed": 42, "candidates": 16}).json()[
+        "profile"
+    ]
+    upd = client.patch(
+        f"/api/handwriting/profiles/{reg_prof['id']}",
+        json={"pen_preset": "gel", "ink_color": "#14296B"},
+    )
+    assert upd.status_code == 200
+    st = client.patch("/api/handwriting/state", json={"active_profile_id": reg_prof["id"]})
+    assert st.status_code == 200
+    sb = st.json()
+    assert sb["pen_preset"] == "gel"
+    assert sb["pen_width_mm"] == pytest.approx(0.38)
+    assert sb["ink_opacity"] == pytest.approx(0.94)
+    assert sb["ink_color"].upper() == "#14296B"
+
+
+# --- 9. Online [dx, dy, pen_up] export roundtrip (JSONL & NPZ) -------------------
+
+
+def test_online_dxdy_penup_roundtrip_jsonl_and_npz(tmp_path: Path) -> None:
+    prof = _v2_profile("scan_student", size_variability=0.08)
+    res = get_synthesizer().render(prof, RenderTextRequest(profile_id=prof.id, text="ВОМ 540 об/мин нн"))
+    start, offsets = strokes_to_offsets(res.strokes_mm)
+    decoded = offsets_to_strokes(start, offsets)
+    assert len(decoded) == len(res.strokes_mm)
+    for orig, dec in zip(res.strokes_mm, decoded, strict=True):
+        a = np.asarray(orig, dtype=np.float64)
+        b = np.asarray(dec, dtype=np.float64)
+        assert a.shape == b.shape
+        assert float(np.abs(a - b).max()) < 2e-3
+
+    smp = sample_from_strokes("sample-1", "ВОМ 540 об/мин нн", res.strokes_mm, profile=prof)
+    jl = write_online_jsonl([smp], tmp_path / "ds.jsonl")
+    nz = write_online_npz([smp], tmp_path / "ds.npz")
+    back_jl = read_online_jsonl(jl)
+    back_nz = read_online_npz(nz)
+    assert len(back_jl) == len(back_nz) == 1
+    assert back_jl[0].text == back_nz[0].text == "ВОМ 540 об/мин нн"
+    assert back_nz[0].base_pack_id == "scan_student"
+    assert np.allclose(back_jl[0].offsets, back_nz[0].offsets, atol=1e-5)
+    # Verify pen_up flags exist (air moves between strokes) and pen_down dominates
+    ups = sum(1 for _, _, up in back_nz[0].offsets if up == 1)
+    assert 1 <= ups < len(back_nz[0].offsets) // 2
+
+
+# --- 10. Packaging: .spec bundles strokepacks & importer hiddenimports -----------
+
+
+def test_pyinstaller_spec_and_requirements_bundle_v2_assets() -> None:
+    spec = (ROOT / "InkFlowStudio.spec").read_text(encoding="utf-8")
+    assert '"backend" / "data"' in spec  # includes backend/data/strokepacks/*.npz + fonts
+    for mod in ("fontTools.ttLib.woff2", "brotli", "skimage.morphology._skeletonize_cy"):
+        assert mod in spec
+    reqs = (ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
+    assert "fonttools==4.69.1" in reqs
+    assert "brotli==1.2.1" in reqs

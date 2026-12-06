@@ -49,6 +49,12 @@ def _modal_value(values: np.ndarray, weights: np.ndarray, bin_width: float) -> f
     keep = (values >= med - half) & (values <= med + half)
     v = values[keep]
     w = weights[keep]
+    if v.size == 0:
+        # Even-sized bimodal sample: median sits in a gap wider than `half` between the two
+        # central points — anchor the window on the point closest to the median instead of [].
+        nearest = int(np.argmin(np.abs(values - med)))
+        v = values[nearest : nearest + 1]
+        w = weights[nearest : nearest + 1]
     lo = float(v.min()) - bin_width
     n_bins = max(8, math.ceil((float(v.max()) - lo + 2 * bin_width) / bin_width))
     hist, edges = np.histogram(v, bins=n_bins, range=(lo, lo + n_bins * bin_width), weights=w)
@@ -265,6 +271,8 @@ def estimate_strokes_baseline_mm(
     x0 = min(xs_all)
     sampled = densify_strokes(strokes, step_mm=0.15)
     arr = np.asarray(sampled, dtype=np.float64)
+    if arr.ndim != 2 or arr.shape[0] == 0:
+        return fallback_y_mm
     bins = np.floor((arr[:, 0] - x0) / 0.5).astype(int)
     bottoms: list[float] = []
     weights: list[float] = []

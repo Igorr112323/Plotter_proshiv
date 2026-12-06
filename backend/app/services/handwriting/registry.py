@@ -12,6 +12,8 @@ in chunked NumPy float32 blocks against committed + locked + recent-draft finger
 
 from __future__ import annotations
 
+import gc
+import hashlib
 import json
 import math
 import sqlite3
@@ -27,6 +29,14 @@ import numpy as np
 
 from backend.app.core.config import get_settings
 from backend.app.services.handwriting.glyphs import get_glyph_library
+from backend.app.services.handwriting.hybrid import (
+    ALL_BASE_POOL,
+    ARCHETYPE_PACK_POOLS,
+    BIAS_CHARS,
+    packs_compatible,
+    sample_donors_for_base,
+    sample_personal_bias_batch,
+)
 from backend.app.services.handwriting.models import (
     SIGNATURE_CHARS,
     STYLE_BOUNDS,
@@ -43,8 +53,10 @@ from backend.app.services.handwriting.models import (
     StyleParams,
     UniquenessInfo,
 )
+from backend.app.services.handwriting.pack_models import PEN_PRESETS, resolve_pen_params
+from backend.app.services.handwriting.pack_store import get_pack_store
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 FEATURE_KEYS: tuple[str, ...] = tuple(STYLE_BOUNDS.keys())
 _LO_HI = np.asarray([STYLE_BOUNDS[k] for k in FEATURE_KEYS], dtype=np.float64)
 _SPAN = _LO_HI[:, 1] - _LO_HI[:, 0]
@@ -84,6 +96,10 @@ FEATURE_WEIGHTS: dict[str, float] = {
     "cp_jitter": 0.3,
     "tremor_freq": 0.2,
     "hand_noise_scale_mm": 0.2,
+    "hurry": 1.4,
+    "size_variability": 1.2,
+    "spacing_variability": 1.0,
+    "word_taper": 0.8,
 }
 # Perceptual "clearly different hand" span (in native parameter units) used to weight L2 honestly:
 # a ±1° slant tweak or ±0.04 mm x-height tweak must read as near-identical, while 7° slant or
@@ -110,6 +126,10 @@ PERCEPTUAL_SPAN: dict[str, float] = {
     "baseline_wave_amp": 0.22,
     "size_jitter": 0.06,
     "slant_jitter_deg": 1.8,
+    "hurry": 0.30,
+    "size_variability": 0.06,
+    "spacing_variability": 0.16,
+    "word_taper": 0.08,
 }
 _S_FRAC = np.asarray(
     [
@@ -122,8 +142,8 @@ _W = (
     np.asarray([FEATURE_WEIGHTS.get(k, 1.0) for k in FEATURE_KEYS], dtype=np.float64) / (_S_FRAC * _S_FRAC)
 ).astype(np.float32)
 _W_SUM = float(_W.sum())
-# Calibrates 34-dim weighted RMS so within-archetype distinct hands average ~0.80 in style_d
-# (CLT over 34 axes otherwise collapses pairs to ~0.11) while a +1°/+0.04 mm clone stays at ~0.05
+# Calibrates 38-dim weighted RMS so within-archetype distinct hands average ~0.80 in style_d
+# (CLT over 38 axes otherwise collapses pairs to ~0.11) while a +1°/+0.04 mm clone stays at ~0.05
 # total distance and always raises a collision warning.
 STYLE_CALIBRATION = 7.0
 
@@ -145,8 +165,8 @@ ARCHETYPES: dict[str, ArchetypeSpec] = {
         key="school",
         label_ru="Прописной",
         ranges={
-            "slant_deg": (17.0, 24.0),
-            "x_height_mm": (2.05, 2.40),
+            "slant_deg": (10.0, 22.0),
+            "x_height_mm": (1.80, 2.20),
             "aspect_ratio": (0.88, 1.04),
             "connectivity": (0.84, 0.96),
             "letter_spacing": (0.11, 0.20),
@@ -165,6 +185,10 @@ ARCHETYPES: dict[str, ArchetypeSpec] = {
             "slant_jitter_deg": (1.2, 2.0),
             "pen_lift_pause_prob": (0.08, 0.18),
             "digit_slant_delta": (-3.0, 1.0),
+            "hurry": (0.04, 0.22),
+            "size_variability": (0.07, 0.12),
+            "word_taper": (0.05, 0.12),
+            "spacing_variability": (0.12, 0.22),
         },
         tag_prefs={"school": 3.0, "fast": 0.4, "angular": 0.2, "print_like": 0.2, "wide": 0.7},
         id_prefs={
@@ -184,10 +208,10 @@ ARCHETYPES: dict[str, ArchetypeSpec] = {
         ranges={
             "slant_deg": (6.0, 15.0),
             "x_height_mm": (1.70, 2.05),
-            "aspect_ratio": (0.76, 0.92),
+            "aspect_ratio": (0.78, 1.04),
             "connectivity": (0.62, 0.86),
             "letter_spacing": (0.04, 0.12),
-            "word_spacing": (0.62, 0.82),
+            "word_spacing": (0.70, 0.88),
             "roundness": (0.35, 0.60),
             "loop_openness": (0.35, 0.60),
             "ascender_scale": (0.85, 1.02),
@@ -202,6 +226,10 @@ ARCHETYPES: dict[str, ArchetypeSpec] = {
             "slant_jitter_deg": (1.6, 2.6),
             "pen_lift_pause_prob": (0.15, 0.30),
             "digit_slant_delta": (-5.0, 2.0),
+            "hurry": (0.25, 0.50),
+            "size_variability": (0.08, 0.13),
+            "word_taper": (0.08, 0.15),
+            "spacing_variability": (0.20, 0.32),
         },
         tag_prefs={"fast": 1.6, "no_loop": 1.8, "angular": 1.2, "print_like": 1.1, "school": 0.5},
         id_prefs={"t_bar": 2.2, "a_cursive": 2.0, "g_hook": 2.0, "v_no_loop": 2.0, "r_sharp": 1.8},
@@ -231,6 +259,10 @@ ARCHETYPES: dict[str, ArchetypeSpec] = {
             "slant_jitter_deg": (1.0, 2.4),
             "pen_lift_pause_prob": (0.22, 0.45),
             "digit_slant_delta": (-6.0, 2.0),
+            "hurry": (0.15, 0.38),
+            "size_variability": (0.08, 0.13),
+            "word_taper": (0.05, 0.12),
+            "spacing_variability": (0.15, 0.28),
         },
         tag_prefs={
             "print_like": 3.5,
@@ -275,6 +307,10 @@ ARCHETYPES: dict[str, ArchetypeSpec] = {
             "slant_jitter_deg": (2.0, 3.2),
             "pen_lift_pause_prob": (0.10, 0.24),
             "digit_slant_delta": (-2.0, 4.0),
+            "hurry": (0.15, 0.35),
+            "size_variability": (0.10, 0.15),
+            "word_taper": (0.06, 0.12),
+            "spacing_variability": (0.18, 0.30),
         },
         tag_prefs={"wide": 3.0, "ascender_loop": 3.0, "angular": 0.3, "print_like": 0.2, "fast": 0.8},
         id_prefs={
@@ -311,6 +347,10 @@ ARCHETYPES: dict[str, ArchetypeSpec] = {
             "slant_jitter_deg": (2.4, 3.8),
             "pen_lift_pause_prob": (0.08, 0.20),
             "digit_slant_delta": (0.0, 6.0),
+            "hurry": (0.38, 0.60),
+            "size_variability": (0.10, 0.15),
+            "word_taper": (0.10, 0.16),
+            "spacing_variability": (0.25, 0.40),
         },
         tag_prefs={"fast": 3.0, "crossbar": 2.0, "tall": 2.0, "one_stroke": 2.0, "print_like": 0.6},
         id_prefs={
@@ -346,31 +386,113 @@ def _encode_signature(sig: dict[str, str], lib: Any) -> np.ndarray:
     return out
 
 
+PACK_AXES: tuple[str, ...] = (*ALL_BASE_POOL, *(f"user_slot_{i}" for i in range(8)))
+HABIT_DIM = 1 + len(PACK_AXES) + len(BIAS_CHARS)
+_V2_FIELDS = (
+    "engine_version",
+    "base_pack_id",
+    "donor_pack_ids",
+    "hybrid_mix",
+    "personal_letter_bias",
+    "pen_preset",
+    "ink_color",
+    "pen_width_mm",
+)
+
+
+def _pack_axis_index(pack_id: str) -> int:
+    if pack_id in PACK_AXES:
+        return PACK_AXES.index(pack_id)
+    digest = hashlib.blake2b(pack_id.encode("utf-8"), digest_size=2).digest()
+    h = int.from_bytes(digest, "little")
+    return len(ALL_BASE_POOL) + (h % 8)
+
+
+def encode_habit_vector(
+    *,
+    engine_version: int = 1,
+    base_pack_id: str = "",
+    donor_pack_ids: list[str] | tuple[str, ...] = (),
+    hybrid_mix: list[float] | tuple[float, ...] = (),
+    personal_letter_bias: dict[str, float] | None = None,
+) -> list[float]:
+    """Writer identity beyond continuous StyleParams: engine flag + pack mixture + letter habits.
+
+    Kept separate from ``feature_vector`` so ``len(feature_vector) == len(FEATURE_KEYS)`` (38).
+    """
+    is_v2 = float(engine_version >= 2 and bool(base_pack_id))
+    out = np.zeros(HABIT_DIM, dtype=np.float64)
+    out[0] = is_v2
+    if is_v2 == 0.0:
+        return out.tolist()
+    donors = list(donor_pack_ids[:3])
+    mixes = [max(0.0, float(w)) for w in list(hybrid_mix[: len(donors)])]
+    total = min(0.65, sum(mixes))
+    if sum(mixes) > 0:
+        mixes = [w * total / sum(mixes) for w in mixes]
+    out[1 + _pack_axis_index(base_pack_id)] = 1.0 - total
+    for d, w in zip(donors, mixes, strict=False):
+        out[1 + _pack_axis_index(d)] += w
+    bias = personal_letter_bias or {}
+    off = 1 + len(PACK_AXES)
+    for i, ch in enumerate(BIAS_CHARS):
+        out[off + i] = float(bias.get(ch, 0.0)) / 0.07
+    return [round(float(v), 5) for v in out]
+
+
+def encode_profile_habit(profile: HandwritingProfile) -> list[float]:
+    return encode_habit_vector(
+        engine_version=profile.engine_version,
+        base_pack_id=profile.base_pack_id,
+        donor_pack_ids=profile.donor_pack_ids,
+        hybrid_mix=profile.hybrid_mix,
+        personal_letter_bias=profile.personal_letter_bias,
+    )
+
+
 def pairwise_distance(
     cand_fv: np.ndarray,
     cand_sig: np.ndarray,
     ref_fv: np.ndarray,
     ref_sig: np.ndarray,
     *,
+    cand_habit: np.ndarray | None = None,
+    ref_habit: np.ndarray | None = None,
     block: int = 192,
 ) -> np.ndarray:
-    """Combined weighted-L2 style distance + scaled allograph Hamming distance, shape (K, M).
+    """Combined weighted-L2 style + allograph Hamming + v2 pack/habit distance, shape (K, M).
 
-    ``style`` is weighted RMS normalized by uniform-random expectation (sqrt(6)), so two unrelated
-    hands sit near 1.0 and identical hands at 0.0. ``sig`` is Hamming / (2/3) so independent
-    3-allograph choices also average 1.0. Final = 0.65 * style + 0.35 * sig.
+    When habit vectors are omitted, uses the Stage 3 formula ``0.60*style + 0.40*sig``.
+    For v2-vs-v2 pairs (where real allographs come from the StrokePack, not Stage 3 signature)
+    weights shift to ``0.50*style + 0.15*sig + 0.35*habit`` so switching base pack or hybrid
+    counts honestly while cloning a hand with the same pack + bias still triggers a warning.
     """
     k = cand_fv.shape[0]
     m = ref_fv.shape[0]
     out = np.empty((k, m), dtype=np.float32)
     c32 = cand_fv.astype(np.float32, copy=False)
+    use_habit = cand_habit is not None and ref_habit is not None and len(cand_habit) == k
+    ch32 = cand_habit.astype(np.float32, copy=False) if use_habit else None
     for s in range(0, m, block):
         e = min(m, s + block)
         diff = c32[:, None, :] - ref_fv[None, s:e, :].astype(np.float32, copy=False)
         style_d = STYLE_CALIBRATION * np.sqrt((1.0 / _W_SUM) * np.einsum("kmd,d->km", diff * diff, _W))
         neq = cand_sig[:, None, :] != ref_sig[None, s:e, :]
         sig_d = 1.5 * neq.mean(axis=-1, dtype=np.float32)
-        out[:, s:e] = 0.60 * style_d + 0.40 * sig_d
+        if ch32 is not None and ref_habit is not None:
+            rh = ref_habit[s:e].astype(np.float32, copy=False)
+            hdiff = ch32[:, None, :] - rh[None, :, :]
+            pack_d = np.sqrt(np.sum(hdiff[:, :, 1 : 1 + len(PACK_AXES)] ** 2, axis=-1))
+            bias_d = np.sqrt(np.mean(hdiff[:, :, 1 + len(PACK_AXES) :] ** 2, axis=-1))
+            eng_d = np.abs(hdiff[:, :, 0])
+            habit_d = 1.10 * pack_d + 0.45 * bias_d + 0.80 * eng_d
+            both_v2 = (ch32[:, 0:1] > 0.5) & (rh[None, :, 0] > 0.5)
+            w_style = np.where(both_v2, 0.50, 0.60)
+            w_sig = np.where(both_v2, 0.15, 0.40)
+            w_habit = np.where(both_v2, 0.35, 0.30)
+            out[:, s:e] = w_style * style_d + w_sig * sig_d + w_habit * habit_d
+        else:
+            out[:, s:e] = 0.60 * style_d + 0.40 * sig_d
     return out
 
 
@@ -400,7 +522,9 @@ class ProfileRegistry:
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
-        self._fp_cache: tuple[np.ndarray, np.ndarray, list[str], list[str], list[str]] | None = None
+        self._fp_cache: tuple[np.ndarray, np.ndarray, np.ndarray, list[str], list[str], list[str]] | None = (
+            None
+        )
         self._migrate()
         get_glyph_library()  # one-time JSON load outside interactive generate() latency budget
 
@@ -439,7 +563,8 @@ class ProfileRegistry:
                     nearest_profile_name TEXT,
                     nearest_distance REAL,
                     has_collision_warning INTEGER NOT NULL DEFAULT 0,
-                    min_uniqueness_distance REAL NOT NULL DEFAULT 0.55
+                    min_uniqueness_distance REAL NOT NULL DEFAULT 0.55,
+                    v2_json TEXT NOT NULL DEFAULT '{}'
                 );
                 CREATE INDEX IF NOT EXISTS idx_profiles_status ON profiles(status, updated_at DESC);
                 CREATE TABLE IF NOT EXISTS profile_usage (
@@ -457,7 +582,10 @@ class ProfileRegistry:
                 );
                 """
             )
-            if version < 1:
+            cols = {r[1] for r in self._conn.execute("PRAGMA table_info(profiles)").fetchall()}
+            if "v2_json" not in cols:
+                self._conn.execute("ALTER TABLE profiles ADD COLUMN v2_json TEXT NOT NULL DEFAULT '{}'")
+            if version < SCHEMA_VERSION:
                 self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             self._conn.commit()
 
@@ -481,6 +609,8 @@ class ProfileRegistry:
     # -- serialization ------------------------------------------------------
     @staticmethod
     def _row_to_profile(row: sqlite3.Row) -> HandwritingProfile:
+        keys = set(row.keys())
+        v2 = json.loads(row["v2_json"]) if "v2_json" in keys else {}
         return HandwritingProfile(
             id=row["id"],
             name=row["name"],
@@ -503,10 +633,31 @@ class ProfileRegistry:
             nearest_distance=row["nearest_distance"],
             has_collision_warning=bool(row["has_collision_warning"]),
             min_uniqueness_distance=float(row["min_uniqueness_distance"]),
+            engine_version=int(v2.get("engine_version", 1)),
+            base_pack_id=str(v2.get("base_pack_id", "")),
+            donor_pack_ids=list(v2.get("donor_pack_ids", [])),
+            hybrid_mix=list(v2.get("hybrid_mix", [])),
+            personal_letter_bias=dict(v2.get("personal_letter_bias", {})),
+            pen_preset=str(v2.get("pen_preset", "ballpoint")),
+            ink_color=str(v2.get("ink_color", "#1D3C96")),
+            pen_width_mm=float(v2.get("pen_width_mm", 0.27)),
+        )
+
+    @staticmethod
+    def _v2_payload(p: HandwritingProfile) -> str:
+        return json.dumps(
+            {
+                **{k: getattr(p, k) for k in _V2_FIELDS},
+                "habit": encode_profile_habit(p),
+            },
+            ensure_ascii=False,
         )
 
     @staticmethod
     def _profile_params(p: HandwritingProfile) -> tuple[Any, ...]:
+        fv = p.feature_vector
+        if len(fv) != len(FEATURE_KEYS):
+            fv = encode_feature_vector(p.style)
         return (
             p.id,
             p.name,
@@ -522,13 +673,14 @@ class ProfileRegistry:
             p.style.model_dump_json(),
             json.dumps(p.allograph_weights, ensure_ascii=False),
             json.dumps(p.allograph_signature, ensure_ascii=False),
-            json.dumps(p.feature_vector),
+            json.dumps(fv),
             float(p.uniqueness_score),
             p.nearest_profile_id,
             p.nearest_profile_name,
             p.nearest_distance,
             int(p.has_collision_warning),
             float(p.min_uniqueness_distance),
+            ProfileRegistry._v2_payload(p),
         )
 
     _UPSERT_SQL = """
@@ -537,8 +689,8 @@ class ProfileRegistry:
             sample_preview_svg, archetype, style_json, allograph_weights_json,
             allograph_signature_json, feature_vector_json, uniqueness_score,
             nearest_profile_id, nearest_profile_name, nearest_distance,
-            has_collision_warning, min_uniqueness_distance
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            has_collision_warning, min_uniqueness_distance, v2_json
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET
             name=excluded.name, status=excluded.status, updated_at=excluded.updated_at,
             tags_json=excluded.tags_json, seed=excluded.seed, is_locked=excluded.is_locked,
@@ -552,7 +704,8 @@ class ProfileRegistry:
             nearest_profile_name=excluded.nearest_profile_name,
             nearest_distance=excluded.nearest_distance,
             has_collision_warning=excluded.has_collision_warning,
-            min_uniqueness_distance=excluded.min_uniqueness_distance
+            min_uniqueness_distance=excluded.min_uniqueness_distance,
+            v2_json=excluded.v2_json
     """
 
     def _save(self, p: HandwritingProfile) -> None:
@@ -564,43 +717,49 @@ class ProfileRegistry:
     # -- reference fingerprints --------------------------------------------
     def _reference_sets(
         self, exclude_id: str | None = None
-    ) -> tuple[np.ndarray, np.ndarray, list[str], list[str], list[str]]:
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str], list[str], list[str]]:
         if self._fp_cache is None:
             rows = self._conn.execute(
-                "SELECT id, name, archetype, feature_vector_json, allograph_signature_json "
+                "SELECT id, name, archetype, style_json, feature_vector_json, "
+                "allograph_signature_json, v2_json "
                 "FROM profiles WHERE status='committed' OR is_locked=1"
             ).fetchall()
             lib = get_glyph_library()
             fvs: list[list[float]] = []
             sigs: list[np.ndarray] = []
+            habits: list[list[float]] = []
             ids: list[str] = []
             names: list[str] = []
             archs: list[str] = []
             for r in rows:
                 fv = json.loads(r["feature_vector_json"])
                 if len(fv) != len(FEATURE_KEYS):
-                    fv = encode_feature_vector(
-                        StyleParams.model_validate(
-                            json.loads(
-                                self._conn.execute(
-                                    "SELECT style_json FROM profiles WHERE id=?", (r["id"],)
-                                ).fetchone()[0]
-                            )
-                        )
+                    fv = encode_feature_vector(StyleParams.model_validate(json.loads(r["style_json"])))
+                v2 = json.loads(r["v2_json"] or "{}")
+                hab = v2.get("habit")
+                if not isinstance(hab, list) or len(hab) != HABIT_DIM:
+                    hab = encode_habit_vector(
+                        engine_version=int(v2.get("engine_version", 1)),
+                        base_pack_id=str(v2.get("base_pack_id", "")),
+                        donor_pack_ids=v2.get("donor_pack_ids", []),
+                        hybrid_mix=v2.get("hybrid_mix", []),
+                        personal_letter_bias=v2.get("personal_letter_bias", {}),
                     )
                 fvs.append(fv)
                 sigs.append(_encode_signature(json.loads(r["allograph_signature_json"]), lib))
+                habits.append(hab)
                 ids.append(r["id"])
                 names.append(r["name"])
                 archs.append(r["archetype"])
             self._fp_cache = (
                 np.asarray(fvs, dtype=np.float32).reshape(-1, len(FEATURE_KEYS)),
                 np.stack(sigs) if sigs else np.zeros((0, len(SIGNATURE_CHARS)), dtype=np.int16),
+                np.asarray(habits, dtype=np.float32).reshape(-1, HABIT_DIM),
                 ids,
                 names,
                 archs,
             )
-        ref_fv, ref_sig, cached_ids, cached_names, cached_archs = self._fp_cache
+        ref_fv, ref_sig, ref_hab, cached_ids, cached_names, cached_archs = self._fp_cache
         ids = list(cached_ids)
         names = list(cached_names)
         archs = list(cached_archs)
@@ -608,13 +767,18 @@ class ProfileRegistry:
         lib = get_glyph_library()
         rfvs = [ref_fv]
         rsigs = [ref_sig]
+        rhabs = [ref_hab]
         for item in recent[-12:]:
             if exclude_id and item.get("id") == exclude_id:
                 continue
             fv = item.get("fv")
             if fv and len(fv) == len(FEATURE_KEYS):
+                hab = item.get("hab")
+                if not isinstance(hab, list) or len(hab) != HABIT_DIM:
+                    hab = encode_habit_vector(**item.get("v2", {}))
                 rfvs.append(np.asarray([fv], dtype=np.float32))
                 rsigs.append(_encode_signature(item.get("sig", {}), lib)[None, :])
+                rhabs.append(np.asarray([hab], dtype=np.float32))
                 ids.append(str(item.get("id", "recent")))
                 names.append(str(item.get("name", "Недавний черновик")))
                 archs.append(str(item.get("arch", "school")))
@@ -629,15 +793,22 @@ class ProfileRegistry:
             all_sig = (
                 np.concatenate(rsigs, axis=0)[keep] if keep else np.zeros((0, len(SIGNATURE_CHARS)), np.int16)
             )
+            all_hab = np.concatenate(rhabs, axis=0)[keep] if keep else np.zeros((0, HABIT_DIM), np.float32)
         else:
             all_fv = np.concatenate(rfvs, axis=0)
             all_sig = np.concatenate(rsigs, axis=0)
-        return all_fv, all_sig, ids, names, archs
+            all_hab = np.concatenate(rhabs, axis=0)
+        return all_fv, all_sig, all_hab, ids, names, archs
 
     # -- candidate sampling -------------------------------------------------
     def _sample_candidates(
         self, arch: ArchetypeSpec, k: int, rng: np.random.Generator
-    ) -> tuple[list[dict[str, float]], list[dict[str, str]], list[dict[str, dict[str, float]]]]:
+    ) -> tuple[
+        list[dict[str, float]],
+        list[dict[str, str]],
+        list[dict[str, dict[str, float]]],
+        list[tuple[str, list[str], list[float], dict[str, float]]],
+    ]:
         defaults = StyleParams().model_dump()
         cols: dict[str, np.ndarray] = {}
         # Latin hypercube inside each archetype range: full coverage with K samples, no loops
@@ -679,22 +850,53 @@ class ProfileRegistry:
                     w[i] *= arch.tag_prefs.get(tag, 1.0)
                 w[i] *= arch.id_prefs.get(a.id, 1.0)
             p = w / w.sum()
+            wmax = float(w.max())
+            norm_w = {a.id: round(float(w[i]) / wmax, 3) for i, a in enumerate(entry.allographs)}
             picks = rng.choice(len(entry.allographs), size=k, p=p)
             for j in range(k):
-                allo = entry.allographs[int(picks[j])]
-                sigs[j][ch] = allo.id
-                weights_all[j][ch] = {
-                    a.id: round(float(w[i] / w.max()), 3) for i, a in enumerate(entry.allographs)
-                }
+                sigs[j][ch] = entry.allographs[int(picks[j])].id
+                weights_all[j][ch] = dict(norm_w)
 
+        # Spread K candidates evenly across the archetype's compatible StrokePack bases
+        available = {i.pack_id for i in get_pack_store().list_packs()}
+        pool = [pid for pid in ARCHETYPE_PACK_POOLS.get(arch.key, ALL_BASE_POOL) if pid in available]
+        if not pool:
+            pool = [pid for pid in ALL_BASE_POOL if pid in available] or ["balsamiq_italic"]
+        order = list(pool)
+        rng.shuffle(order)
+        biases = sample_personal_bias_batch(rng, k)
+        compat_by_base = {
+            b: (
+                [p for p in ALL_BASE_POOL if p != b and p in available and packs_compatible(b, p)]
+                or [p for p in pool if p != b]
+            )
+            for b in pool
+        }
+        pack_specs: list[tuple[str, list[str], list[float], dict[str, float]]] = []
         styles: list[dict[str, float]] = []
         for j in range(k):
+            base = order[j % len(order)]
+            donors, mixes = sample_donors_for_base(
+                base, tuple(pool), rng, available, compat_override=compat_by_base[base]
+            )
+            bias = biases[j]
+            pack_specs.append((base, donors, mixes, bias))
             d = dict(defaults)
             for key, arr in cols.items():
                 lo, hi = STYLE_BOUNDS[key]
-                d[key] = round(float(np.clip(arr[j], lo, hi)), 5)
+                d[key] = round(float(min(hi, max(lo, arr[j]))), 5)
+            if base == "scan_student":
+                d["aspect_ratio"] = round(max(float(d["aspect_ratio"]), 0.96), 5)
+                d["connectivity"] = round(min(float(d["connectivity"]), 0.42), 5)
+            elif base == "propis":
+                d["connectivity"] = round(max(float(d["connectivity"]), 0.78), 5)
+                d["slant_deg"] = round(max(float(d["slant_deg"]), 14.0), 5)
+            elif base in ("gost_a", "gost_b"):
+                d["connectivity"] = round(min(float(d["connectivity"]), 0.25), 5)
+                if base == "gost_b":
+                    d["slant_deg"] = round(float(np.clip(d["slant_deg"], -3.0, 4.0)), 5)
             styles.append(d)
-        return styles, sigs, weights_all
+        return styles, sigs, weights_all, pack_specs
 
     # -- uniqueness evaluation ---------------------------------------------
     def evaluate_uniqueness(
@@ -704,9 +906,13 @@ class ProfileRegistry:
         generation_ms: float = 0.0,
     ) -> UniquenessInfo:
         thr = threshold if threshold is not None else profile.min_uniqueness_distance
-        ref_fv, ref_sig, ids, names, _ = self._reference_sets(exclude_id=profile.id)
-        fv = np.asarray([profile.feature_vector or encode_feature_vector(profile.style)], dtype=np.float32)
+        ref_fv, ref_sig, ref_hab, ids, names, _ = self._reference_sets(exclude_id=profile.id)
+        fv_raw = profile.feature_vector
+        if len(fv_raw) != len(FEATURE_KEYS):
+            fv_raw = encode_feature_vector(profile.style)
+        fv = np.asarray([fv_raw], dtype=np.float32)
         sig = _encode_signature(profile.allograph_signature, get_glyph_library())[None, :]
+        hab = np.asarray([encode_profile_habit(profile)], dtype=np.float32)
         if len(ids) == 0:
             score, warn, label = _score_from_distance(None, thr)
             return UniquenessInfo(
@@ -719,7 +925,7 @@ class ProfileRegistry:
                 generation_ms=round(generation_ms, 3),
                 label_ru=label,
             )
-        d = pairwise_distance(fv, sig, ref_fv, ref_sig)[0]
+        d = pairwise_distance(fv, sig, ref_fv, ref_sig, cand_habit=hab, ref_habit=ref_hab)[0]
         best = int(np.argmin(d))
         d_min = float(d[best])
         score, warn, label = _score_from_distance(d_min, thr)
@@ -747,20 +953,44 @@ class ProfileRegistry:
                 max_width_mm=115.0,
                 line_pitch_mm=5.69,
                 max_lines=1,
-                pen_width_mm=0.34,
-                flatten_tolerance_mm=0.14,
+                ink_color=profile.ink_color,
+                pen_width_mm=profile.pen_width_mm,
+                pen_preset=profile.pen_preset,
+                ink_opacity=float(
+                    PEN_PRESETS.get(profile.pen_preset, PEN_PRESETS["ballpoint"])["ink_opacity"]
+                ),
+                flatten_tolerance_mm=0.10,
             ),
         )
         return res.svg
 
     # -- public CRUD & generation ------------------------------------------
     def generate(self, req: GenerateProfileRequest | None = None) -> GenerateProfileResponse:
+        # Pure CPU burst (~60 ms): defer cyclic gen-2 GC scans of large stroke caches until after
+        # the interactive latency budget; always restore the caller's GC state.
+        with self._lock:
+            was_enabled = gc.isenabled()
+            if was_enabled:
+                gc.disable()
+            try:
+                return self._generate_inner(req)
+            finally:
+                if was_enabled:
+                    # Drain gen-0 explicitly while cyclic GC is still paused so the next request
+                    # does not trip an accumulated gen-1/gen-2 scan on its first allocation.
+                    if gc.get_count()[1] >= 8:
+                        gc.collect(1)
+                    else:
+                        gc.collect(0)
+                    gc.enable()
+
+    def _generate_inner(self, req: GenerateProfileRequest | None = None) -> GenerateProfileResponse:
         t0 = time.perf_counter()
         req = req or GenerateProfileRequest()
         seed = req.seed if req.seed is not None else int.from_bytes(uuid.uuid4().bytes[:8], "little")
         rng = np.random.default_rng(seed)
 
-        ref_fv, ref_sig, ref_ids, _ref_names, ref_archs = self._reference_sets()
+        ref_fv, ref_sig, ref_hab, ref_ids, _ref_names, ref_archs = self._reference_sets()
         arch_key = req.archetype if req.archetype in ARCHETYPES else None
         if arch_key is None:
             counts = {k: ref_archs.count(k) for k in ARCHETYPE_KEYS}
@@ -774,16 +1004,31 @@ class ProfileRegistry:
         elapsed = (time.perf_counter() - t0) * 1000.0
         if elapsed > 95.0 and k > 32:
             k = 32
-        styles, sigs, weights = self._sample_candidates(arch, k, rng)
+        styles, sigs, weights, pack_specs = self._sample_candidates(arch, k, rng)
         cand_fv = np.asarray(
             [(np.asarray([st[key] for key in FEATURE_KEYS]) - _LO_HI[:, 0]) / _SPAN for st in styles],
             dtype=np.float32,
         )
         lib = get_glyph_library()
         cand_sig = np.stack([_encode_signature(s, lib) for s in sigs])
+        cand_hab = np.asarray(
+            [
+                encode_habit_vector(
+                    engine_version=2,
+                    base_pack_id=b,
+                    donor_pack_ids=dn,
+                    hybrid_mix=mx,
+                    personal_letter_bias=bi,
+                )
+                for b, dn, mx, bi in pack_specs
+            ],
+            dtype=np.float32,
+        )
 
         if len(ref_ids) > 0:
-            dist = pairwise_distance(cand_fv, cand_sig, ref_fv, ref_sig)
+            dist = pairwise_distance(
+                cand_fv, cand_sig, ref_fv, ref_sig, cand_habit=cand_hab, ref_habit=ref_hab
+            )
             min_d = dist.min(axis=1)
             best_idx = int(np.argmax(min_d))
             # If crowded space pushed best below threshold, still take global maximum (bounded, no loops)
@@ -794,6 +1039,9 @@ class ProfileRegistry:
         seq = int(self._get_state("generated_seq", 0)) + 1
         now = datetime.now(UTC)
         name = req.name or f"Почерк №{seq} · {arch.label_ru}"
+        best_base, best_donors, best_mix, best_bias = pack_specs[best_idx]
+        preset_id = ("ballpoint", "ballpoint", "gel", "fine")[int(rng.integers(0, 4))]
+        pen_w = float(PEN_PRESETS[preset_id]["pen_width_mm"])
         profile = HandwritingProfile(
             id=uuid.uuid4().hex,
             name=name,
@@ -807,6 +1055,13 @@ class ProfileRegistry:
             allograph_signature=sigs[best_idx],
             allograph_weights=weights[best_idx],
             feature_vector=[round(float(v), 5) for v in cand_fv[best_idx]],
+            engine_version=2,
+            base_pack_id=best_base,
+            donor_pack_ids=best_donors,
+            hybrid_mix=best_mix,
+            personal_letter_bias=best_bias,
+            pen_preset=preset_id,
+            pen_width_mm=pen_w,
             min_uniqueness_distance=req.min_uniqueness_distance,
         )
         profile.sample_preview_svg = self.render_preview_svg(profile)
@@ -828,6 +1083,7 @@ class ProfileRegistry:
                     "arch": profile.archetype,
                     "fv": profile.feature_vector,
                     "sig": profile.allograph_signature,
+                    "hab": cand_hab[best_idx].tolist(),
                 }
             )
             self._set_state("recent_draft_fingerprints", recent[-12:])
@@ -836,7 +1092,7 @@ class ProfileRegistry:
 
         total_ms = (time.perf_counter() - t0) * 1000.0
         info.generation_ms = round(total_ms, 3)
-        del ref_fv, ref_sig, min_d
+        del ref_fv, ref_sig, ref_hab, min_d
         return GenerateProfileResponse(profile=profile, uniqueness=info)
 
     def get(self, profile_id: str) -> HandwritingProfile | None:
@@ -948,12 +1204,19 @@ class ProfileRegistry:
             p = self.get(profile_id)
             if p is None:
                 return None
-            if p.is_locked and (
+            visual_patch = (
                 patch.style
                 or patch.allograph_signature
                 or patch.allograph_weights
-                or patch.status == "archived"
-            ):
+                or patch.base_pack_id is not None
+                or patch.donor_pack_ids is not None
+                or patch.hybrid_mix is not None
+                or patch.personal_letter_bias is not None
+                or patch.pen_preset is not None
+                or patch.ink_color is not None
+                or patch.pen_width_mm is not None
+            )
+            if p.is_locked and (visual_patch or patch.status == "archived"):
                 raise ProfileLockedError("Почерк заблокирован от изменений — снимите замок")
             changed_visual = False
             if patch.name is not None:
@@ -990,6 +1253,70 @@ class ProfileRegistry:
                     valid_ids = {a.id for a in entry.allographs}
                     weights[ch] = {aid: max(0.0, float(val)) for aid, val in wmap.items() if aid in valid_ids}
                 p.allograph_weights = weights
+                changed_visual = True
+            if any(
+                x is not None
+                for x in (
+                    patch.base_pack_id,
+                    patch.donor_pack_ids,
+                    patch.hybrid_mix,
+                    patch.personal_letter_bias,
+                )
+            ):
+                store = get_pack_store()
+                new_base = p.base_pack_id if patch.base_pack_id is None else patch.base_pack_id.strip()
+                new_donors = (
+                    list(p.donor_pack_ids)
+                    if patch.donor_pack_ids is None
+                    else [d.strip() for d in patch.donor_pack_ids if d.strip()][:3]
+                )
+                if not new_base:
+                    new_donors = []
+                    new_mix: list[float] = []
+                else:
+                    if store.path_for(new_base) is None:
+                        raise ValueError(f"База почерка не найдена: {new_base}")
+                    new_donors = [d for d in new_donors if d != new_base]
+                    for d in new_donors:
+                        if store.path_for(d) is None:
+                            raise ValueError(f"Донорская база не найдена: {d}")
+                        if not packs_compatible(new_base, d):
+                            raise ValueError(f"Базы {new_base} и {d} визуально несовместимы")
+                    if patch.hybrid_mix is not None:
+                        raw_mix = list(patch.hybrid_mix)
+                    elif patch.donor_pack_ids is not None:
+                        raw_mix = []
+                    else:
+                        raw_mix = list(p.hybrid_mix)
+                    if len(raw_mix) != len(new_donors):
+                        raw_mix = ([*raw_mix, 0.28, 0.20, 0.14])[: len(new_donors)]
+                    new_mix = [round(float(min(0.50, max(0.0, w))), 4) for w in raw_mix]
+                    if sum(new_mix) > 0.65:
+                        scale = 0.65 / sum(new_mix)
+                        new_mix = [round(w * scale, 4) for w in new_mix]
+                p.base_pack_id = new_base
+                p.donor_pack_ids = new_donors
+                p.hybrid_mix = new_mix
+                p.engine_version = 2 if new_base else 1
+                if patch.personal_letter_bias is not None:
+                    p.personal_letter_bias = {
+                        str(k): round(float(min(0.18, max(-0.15, v))), 4)
+                        for k, v in patch.personal_letter_bias.items()
+                    }
+                changed_visual = True
+            if patch.pen_preset is not None or patch.pen_width_mm is not None:
+                fields_set = set(patch.model_fields_set)
+                preset, width, _ = resolve_pen_params(
+                    patch.pen_preset or p.pen_preset,
+                    patch.pen_width_mm,
+                    None,
+                    fields_set=fields_set,
+                )
+                p.pen_preset = preset
+                p.pen_width_mm = round(width, 4)
+                changed_visual = True
+            if patch.ink_color is not None:
+                p.ink_color = patch.ink_color
                 changed_visual = True
             if changed_visual:
                 p.feature_vector = encode_feature_vector(p.style)

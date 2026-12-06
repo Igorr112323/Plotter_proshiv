@@ -140,6 +140,17 @@ class StyleParams(BaseModel):
     size_jitter: float = Field(default=0.06, ge=0.0, le=0.12, description="Разброс кегля ±4–8%")
     slant_jitter_deg: float = Field(default=2.2, ge=0.0, le=4.0, description="Локальный наклон ±1.5–3°")
     cp_jitter: float = Field(default=0.028, ge=0.0, le=0.08, description="Дрожание контрольных точек Безье")
+    # --- Stage 4.5: Human Handwriting Engine v2 ---
+    hurry: float = Field(default=0.25, ge=0.0, le=1.0, description="Торопливость (0 — спокойно, 1 — бегло)")
+    size_variability: float = Field(
+        default=0.13, ge=0.02, le=0.25, description="Живой разброс высоты строчных (±10–18%)"
+    )
+    word_taper: float = Field(
+        default=0.10, ge=0.0, le=0.22, description="Конверт слова: крупнее начало, мельче хвост"
+    )
+    spacing_variability: float = Field(
+        default=0.25, ge=0.0, le=0.40, description="Живой разброс межбуквенных и межсловных пробелов"
+    )
 
 
 def _extract_bounds(field_info: Any) -> tuple[float, float] | None:
@@ -208,6 +219,18 @@ class HandwritingProfile(BaseModel):
     feature_vector: list[float] = Field(default_factory=list)
     archetype: str = "cursive"
 
+    # --- Stage 4.5: real human StrokePack bases (empty base_pack_id => legacy Stage 3 engine) ---
+    engine_version: int = Field(default=2, ge=1, le=2)
+    base_pack_id: str = ""
+    donor_pack_ids: list[str] = Field(default_factory=list)
+    hybrid_mix: list[float] = Field(default_factory=list, description="Веса доноров 0..0.5 каждый")
+    personal_letter_bias: dict[str, float] = Field(
+        default_factory=dict, description="Личная привычка к ширине/высоте букв, доля (−0.15..+0.18)"
+    )
+    pen_preset: str = "ballpoint"
+    ink_color: str = "#1D3C96"
+    pen_width_mm: float = Field(default=0.27, gt=0.05, le=1.5)
+
     # Anti-collision diagnostics (persisted at generation; recomputed on DB queries)
     uniqueness_score: float = Field(default=100.0, ge=0.0, le=100.0)
     nearest_profile_id: str | None = None
@@ -250,6 +273,13 @@ class ProfilePatchRequest(BaseModel):
     style: dict[str, float] | None = None
     allograph_signature: dict[str, str] | None = None
     allograph_weights: dict[str, dict[str, float]] | None = None
+    base_pack_id: str | None = None
+    donor_pack_ids: list[str] | None = None
+    hybrid_mix: list[float] | None = None
+    personal_letter_bias: dict[str, float] | None = None
+    pen_preset: str | None = None
+    ink_color: str | None = None
+    pen_width_mm: float | None = Field(default=None, gt=0.05, le=1.5)
 
 
 class CommitProfileRequest(BaseModel):
@@ -291,8 +321,10 @@ class RenderTextRequest(BaseModel):
     min_squeeze: float | None = Field(
         default=None, ge=0.55, le=1.0, description="Нижний предел мягкого сжатия строки (Stage 4)"
     )
-    ink_color: str = "#1E3F99"
-    pen_width_mm: float = Field(default=0.36, gt=0.05, le=1.5)
+    ink_color: str = "#1D3C96"
+    pen_width_mm: float = Field(default=0.27, gt=0.05, le=1.5)
+    pen_preset: str = "ballpoint"
+    ink_opacity: float = Field(default=0.92, ge=0.3, le=1.0)
     flatten_tolerance_mm: float = Field(default=0.12, ge=0.04, le=0.40)
     page_index: int = 0
 
@@ -350,8 +382,10 @@ class DemoSheetRequest(BaseModel):
         le=2.5,
         description="Устаревший алиас Stage 3 -> gravity.baseline_offset_mm",
     )
-    ink_color: str = "#1E3F99"
-    pen_width_mm: float = Field(default=0.36, gt=0.05, le=1.5)
+    ink_color: str = "#1D3C96"
+    pen_width_mm: float = Field(default=0.27, gt=0.05, le=1.5)
+    pen_preset: str = "ballpoint"
+    ink_opacity: float = Field(default=0.92, ge=0.3, le=1.0)
     seed_salt: int = 0
 
 

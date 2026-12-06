@@ -319,3 +319,16 @@ def test_inkflow_manifest_canonical_and_legacy_archive_open(client: TestClient) 
     )
     assert opened.status_code == 200
     assert opened.json()["manifest"]["settings"]["gravity"]["baseline_offset_mm"] == 0.15
+
+
+def test_modal_value_survives_even_bimodal_median_gap() -> None:
+    """4 bins [39.97, 39.65, 38.34, 38.23]: median 38.998 sits in a gap wider than ±0.612 window."""
+    import numpy as np
+
+    from backend.app.services.baseline_gravity.detector import _modal_value
+
+    values = np.array([39.97261745, 39.65190123, 38.34491249, 38.2253572])
+    weights = np.array([5.29150262, 4.89897949, 2.64575131, 1.41421356])
+    out = _modal_value(values, weights, 0.08)
+    assert np.isfinite(out)
+    assert float(values.min()) - 0.08 <= out <= float(values.max()) + 0.08

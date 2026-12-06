@@ -37,6 +37,11 @@ from backend.app.services.handwriting.models import (
     RestoreBackupResponse,
     StyleParams,
 )
+from backend.app.services.handwriting.pack_models import (
+    PEN_PRESETS,
+    resolve_effective_pen,
+    resolve_pen_params,
+)
 from backend.app.services.handwriting.registry import (
     ARCHETYPES,
     ProfileLockedError,
@@ -64,6 +69,9 @@ class HandwritingStateResponse(BaseModel):
     float_above_line_mm: float
     ink_color: str
     pen_width_mm: float
+    pen_preset: str
+    ink_opacity: float
+    pen_presets: dict[str, dict[str, Any]]
     style_bounds: dict[str, tuple[float, float]]
     style_defaults: dict[str, float]
     style_descriptions_ru: dict[str, str]
@@ -83,6 +91,8 @@ class DemoStatePatch(BaseModel):
     float_above_line_mm: float | None = Field(default=None, ge=-0.5, le=2.5)
     ink_color: str | None = None
     pen_width_mm: float | None = Field(default=None, gt=0.05, le=1.5)
+    pen_preset: str | None = None
+    ink_opacity: float | None = Field(default=None, ge=0.3, le=1.0)
     project_name: str | None = None
 
 
@@ -113,6 +123,9 @@ async def get_state(ensure_profile: Annotated[bool, Query()] = False) -> Handwri
         float_above_line_mm=legacy_float_view(gravity),
         ink_color=session.ink_color,
         pen_width_mm=session.pen_width_mm,
+        pen_preset=session.pen_preset,
+        ink_opacity=session.ink_opacity,
+        pen_presets=PEN_PRESETS,
         style_bounds=STYLE_BOUNDS,
         style_defaults=StyleParams().model_dump(),
         style_descriptions_ru=STYLE_DESCRIPTIONS_RU,
@@ -127,9 +140,17 @@ async def patch_state(patch: DemoStatePatch) -> HandwritingStateResponse:
     session = get_handwriting_session()
     if patch.active_profile_id is not None:
         try:
-            activate_profile(patch.active_profile_id, commit=False)
+            chosen = activate_profile(patch.active_profile_id, commit=False)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Почерк не найден") from exc
+        # Adopt the selected hand's pen & ink unless this PATCH explicitly overrides them
+        if patch.pen_preset is None and patch.pen_width_mm is None:
+            session.pen_preset = chosen.pen_preset if chosen.pen_preset in PEN_PRESETS else "ballpoint"
+            session.pen_width_mm = chosen.pen_width_mm
+            if patch.ink_opacity is None:
+                session.ink_opacity = float(PEN_PRESETS[session.pen_preset]["ink_opacity"])
+        if patch.ink_color is None and chosen.ink_color:
+            session.ink_color = chosen.ink_color
         if session.use_pipeline:
             from backend.app.services.baseline_gravity.engine import rebuild_existing_pipeline_pages
 
@@ -158,8 +179,18 @@ async def patch_state(patch: DemoStatePatch) -> HandwritingStateResponse:
             rebuild_existing_pipeline_pages()
     if patch.ink_color is not None:
         session.ink_color = patch.ink_color
-    if patch.pen_width_mm is not None:
-        session.pen_width_mm = patch.pen_width_mm
+    if patch.pen_preset is not None or patch.pen_width_mm is not None or patch.ink_opacity is not None:
+        if patch.pen_preset is not None and patch.pen_preset not in PEN_PRESETS:
+            raise HTTPException(status_code=422, detail=f"Неизвестный пресет ручки: {patch.pen_preset}")
+        preset, width, opacity = resolve_pen_params(
+            patch.pen_preset or session.pen_preset,
+            patch.pen_width_mm,
+            patch.ink_opacity,
+            fields_set=patch.model_fields_set,
+        )
+        session.pen_preset = preset
+        session.pen_width_mm = width
+        session.ink_opacity = opacity
     if patch.project_name is not None:
         session.project_name = patch.project_name.strip() or "Без названия"
     return await get_state(ensure_profile=False)
@@ -182,7 +213,14 @@ async def list_profiles(
 async def generate_profile(req: GenerateProfileRequest | None = None) -> GenerateProfileResponse:
     resp = get_profile_registry().generate(req)
     # New unique hand becomes the active draft immediately (committed only on apply/save/export)
-    get_handwriting_session().active_profile_id = resp.profile.id
+    session = get_handwriting_session()
+    session.active_profile_id = resp.profile.id
+    session.pen_preset = resp.profile.pen_preset
+    session.pen_width_mm = resp.profile.pen_width_mm
+    session.ink_color = resp.profile.ink_color
+    session.ink_opacity = float(
+        PEN_PRESETS.get(resp.profile.pen_preset, PEN_PRESETS["ballpoint"])["ink_opacity"]
+    )
     return resp
 
 
@@ -221,7 +259,7 @@ async def patch_profile(profile_id: str, patch: ProfilePatchRequest) -> Handwrit
         updated = get_profile_registry().patch(profile_id, patch)
     except ProfileLockedError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValidationError as exc:
+    except (ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if updated is None:
         raise HTTPException(status_code=404, detail="Почерк не найден")
@@ -297,8 +335,18 @@ async def preview_demo_sheet(
             get_settings_store().update(
                 AppSettingsUpdate(baseline_offset_mm=min(2.0, req.float_above_line_mm), snap_to_baseline=True)
             )
-        session.ink_color = req.ink_color
-        session.pen_width_mm = req.pen_width_mm
+        preset, pen_w, ink_col, pen_op = resolve_effective_pen(
+            profile,
+            pen_preset=req.pen_preset,
+            pen_width_mm=req.pen_width_mm,
+            ink_color=req.ink_color,
+            ink_opacity=req.ink_opacity,
+            fields_set=req.model_fields_set,
+        )
+        session.ink_color = ink_col
+        session.pen_preset = preset
+        session.pen_width_mm = pen_w
+        session.ink_opacity = pen_op
         session.seed_salt = req.seed_salt
     return render_demo_sheet(profile, req)
 

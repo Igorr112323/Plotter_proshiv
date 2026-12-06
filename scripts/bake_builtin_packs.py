@@ -1,0 +1,220 @@
+# ruff: noqa: E402
+"""Bake vendored open fonts / scans into fast normalized ``StrokePack`` ``.npz`` files.
+
+Run after ``scripts/fetch_open_fonts.py``:
+    .venv/bin/python scripts/bake_builtin_packs.py
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import string
+import sys
+import time
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
+from backend.app.services.handwriting.font_importer import (
+    DEFAULT_OPTIONS,
+    ImporterOptions,
+    import_outline_font,
+)
+from backend.app.services.handwriting.pack_models import (
+    REQUIRED_KRN_CHARS,
+    PackAllograph,
+    PackInfo,
+    StrokePack,
+)
+from backend.app.services.handwriting.pack_sources import (
+    plotterm_dict_to_pack,
+    scanned_dir_to_pack,
+)
+from backend.app.services.handwriting.pack_store import save_pack_npz
+
+FONTS_DIR = REPO_ROOT / "backend" / "data" / "fonts" / "handwriting"
+OUT_DIR = REPO_ROOT / "backend" / "data" / "strokepacks"
+
+# (pack_id, source_folder, font_file, display_name_ru, connected, donor_for_missing)
+OUTLINE_SPECS: list[tuple[str, str, str, str, bool, str | None]] = [
+    ("scan_student", "", "", "Живой студенческий конспект (сканы)", True, "caveat"),
+    ("bad_script", "bad_script", "BadScript-Regular.ttf", "Размашистый связный (Bad Script)", True, "caveat"),
+    ("caveat", "caveat", "Caveat-Regular.ttf", "Быстрый наклонный (Caveat)", True, None),
+    ("neucha", "neucha", "Neucha-Regular.ttf", "Живой полупечатный (Neucha)", False, "caveat"),
+    ("underdog", "underdog", "Underdog-Regular.ttf", "Неровный тетрадный (Underdog)", False, "caveat"),
+    (
+        "bellota_italic",
+        "bellota_italic",
+        "Bellota-LightItalic.ttf",
+        "Лёгкий изящный (Bellota)",
+        True,
+        "caveat",
+    ),
+    (
+        "shantell_italic",
+        "shantell_italic",
+        "ShantellSans-Italic.ttf",
+        "Лаконичный наклонный (Shantell)",
+        False,
+        "caveat",
+    ),
+    ("pangolin", "pangolin", "Pangolin-Regular.ttf", "Круглый прямой (Pangolin)", False, "caveat"),
+    (
+        "balsamiq_italic",
+        "balsamiq_italic",
+        "BalsamiqSans-Italic.ttf",
+        "Свободный наклонный (Balsamiq)",
+        False,
+        "caveat",
+    ),
+]
+
+PLOTTERM_SPECS: list[tuple[str, str, str, bool, str | None]] = [
+    ("propis", "propis.json", "Школьная пропись (связная)", True, "caveat"),
+    ("gost_a", "gost_a.json", "Чертежный узкий (ГОСТ А)", False, "caveat"),
+    ("gost_b", "gost_b.json", "Чертежный широкий (ГОСТ Б)", False, "caveat"),
+]
+
+
+def _fill_missing(pack: StrokePack, donor: StrokePack | None) -> int:
+    if donor is None:
+        return 0
+    added = 0
+    fill_chars = dict.fromkeys([*REQUIRED_KRN_CHARS, *string.ascii_letters, "²³_×°№–—«»"])
+    for ch in fill_chars:
+        if ch not in pack.glyphs and ch in donor.glyphs:
+            # Clone donor allographs scaled to target pack's typical width
+            src_adv = donor.info.mean_advance
+            dst_adv = pack.info.mean_advance
+            scale = dst_adv / max(0.1, src_adv)
+            clones: list[PackAllograph] = []
+            for a in donor.glyphs[ch][:2]:
+                clones.append(
+                    PackAllograph(
+                        id=f"{a.id}_donor",
+                        advance=max(0.05, a.advance * scale),
+                        strokes=[[(round(x * scale, 4), y) for x, y in st] for st in a.strokes],
+                        post=[[(round(x * scale, 4), y) for x, y in st] for st in a.post],
+                        closed_loops=list(a.closed_loops),
+                        entry=(round(a.entry[0] * scale, 4), a.entry[1]),
+                        exit=(round(a.exit[0] * scale, 4), a.exit[1]),
+                        entry_type=a.entry_type,
+                        exit_type=a.exit_type,
+                    )
+                )
+            pack.glyphs[ch] = clones
+            added += 1
+    return added
+
+
+def bake_all(
+    fonts_dir: Path = FONTS_DIR, out_dir: Path = OUT_DIR, only: set[str] | None = None
+) -> list[PackInfo]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    packs: dict[str, StrokePack] = {}
+    t_all = time.perf_counter()
+
+    def _bake_one(spec: tuple[str, str, str, str, bool, str | None]) -> None:
+        pid, folder, fname, title, connected, _donor = spec
+        t0 = time.perf_counter()
+        if pid == "scan_student":
+            pack = scanned_dir_to_pack(
+                fonts_dir / "scan_student" / "scan_masks.npz",
+                pack_id=pid,
+                name_ru=title,
+            )
+        else:
+            opts: ImporterOptions = DEFAULT_OPTIONS
+            if pid == "shantell_italic":
+                opts = ImporterOptions(smooth_sigma_px=2.3, rdp_eps_px=1.35)
+            pack = import_outline_font(
+                fonts_dir / folder / fname,
+                pack_id=pid,
+                name_ru=title,
+                info_kw={"connected": connected},
+                options=opts,
+            )
+        pack.info.builtin = True
+        packs[pid] = pack
+        cov, _miss = pack.coverage_of(REQUIRED_KRN_CHARS)
+        print(
+            f"[{pid:16s}] {time.perf_counter() - t0:5.1f}s  glyphs={len(pack.glyphs):3d} "
+            f"krn={cov}/{len(REQUIRED_KRN_CHARS)}  allographs={sum(len(v) for v in pack.glyphs.values())}"
+        )
+
+    outline_todo = [s for s in OUTLINE_SPECS if (not only or s[0] in only or s[5] in only)]
+    if only:
+        extra = [s for s in OUTLINE_SPECS if s[0] == "caveat"]
+        outline_todo = list(dict.fromkeys([*outline_todo, *extra]))
+    for s in outline_todo:
+        _bake_one(s)
+
+    for pid, jname, title, _connected, _donor in PLOTTERM_SPECS:
+        if only and pid not in only:
+            continue
+        t0 = time.perf_counter()
+        raw = json.loads((fonts_dir / "plotterm" / jname).read_text(encoding="utf-8"))
+        pack = plotterm_dict_to_pack(
+            raw,
+            pack_id=pid,
+            name_ru=title,
+            default_x_height=100.0 if pid == "propis" else 5.786,
+        )
+        pack.info.builtin = True
+        packs[pid] = pack
+        cov, _miss = pack.coverage_of(REQUIRED_KRN_CHARS)
+        print(
+            f"[{pid:16s}] {time.perf_counter() - t0:5.1f}s  glyphs={len(pack.glyphs):3d} "
+            f"krn={cov}/{len(REQUIRED_KRN_CHARS)}  allographs={sum(len(v) for v in pack.glyphs.values())}"
+        )
+
+    manifest = []
+    if (out_dir / "manifest.json").is_file():
+        manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+        by_id = {m["pack_id"]: m for m in manifest}
+    else:
+        by_id = {}
+    for pid, *_rest, donor_id in [*OUTLINE_SPECS, *PLOTTERM_SPECS]:
+        if pid not in packs:
+            continue
+        pack = packs[pid]
+        donors: list[str] = ([donor_id] if donor_id else []) + ["balsamiq_italic"]
+        added = 0
+        for did in dict.fromkeys(donors):
+            if not did or did == pid:
+                continue
+            if did not in packs and (out_dir / f"{did}.npz").is_file():
+                from backend.app.services.handwriting.pack_store import load_pack_npz
+
+                packs[did] = load_pack_npz(out_dir / f"{did}.npz")
+            n = _fill_missing(pack, packs.get(did))
+            if n:
+                added += n
+                pack.info.license += f"; {n} missing glyphs from {did} (SIL OFL 1.1)"
+        cov, miss = pack.coverage_of(REQUIRED_KRN_CHARS)
+        pack.info.coverage = cov
+        pack.info.missing_required = miss
+        path = save_pack_npz(pack, out_dir / f"{pid}.npz")
+        size_kb = path.stat().st_size // 1024
+        print(f"  -> {pid:16s} {size_kb:4d} KB  filled={added}  krn={cov}/{len(REQUIRED_KRN_CHARS)}")
+        by_id[pid] = {
+            **pack.info.model_dump(mode="json"),
+            "allographs": sum(len(v) for v in pack.glyphs.values()),
+            "size_bytes": path.stat().st_size,
+        }
+    manifest = sorted(by_id.values(), key=lambda m: m["pack_id"])
+    (out_dir / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    elapsed = time.perf_counter() - t_all
+    print(f"Baked {len(packs)} (manifest {len(manifest)}) in {elapsed:.1f}s -> {out_dir}")
+    return [p.info for p in packs.values()]
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--only", nargs="*", default=None)
+    args = ap.parse_args()
+    bake_all(only=set(args.only) if args.only else None)

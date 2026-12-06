@@ -58,7 +58,15 @@ def test_krn_offline_e2e_zero_warnings_and_no_word_loss(
     if pid:
         from backend.app.services.handwriting.models import StyleParams
 
-        get_profile_registry().patch(pid, ProfilePatchRequest(style=StyleParams().model_dump()))
+        get_profile_registry().patch(
+            pid,
+            ProfilePatchRequest(
+                base_pack_id="bellota_italic",
+                donor_pack_ids=[],
+                personal_letter_bias={},
+                style=StyleParams().model_dump(),
+            ),
+        )
     page = _prepare_krn_with_ocr(client)
 
     assert len(page.blocks) == 28
@@ -249,14 +257,21 @@ def test_wide_handwriting_spills_to_8th_slot_and_autofit_prevents_collisions(
     reg = get_profile_registry()
     pid = get_handwriting_session().active_profile_id
     assert pid is not None
-    orig = reg.get(pid)
-    assert orig is not None
 
-    # Wide hand WITHOUT auto-fit: 73 words spill onto the empty 8th ruled slot
+    # Deterministic starting hand (random session archetype must not skew 8-slot capacity)
+    from backend.app.services.handwriting.models import StyleParams
+
+    base_style = StyleParams(x_height_mm=2.05, aspect_ratio=1.18, word_spacing=0.75).model_dump()
     reg.patch(
         pid,
-        ProfilePatchRequest(style={"x_height_mm": 2.1, "aspect_ratio": 1.22, "word_spacing": 0.75}),
+        ProfilePatchRequest(
+            base_pack_id="bellota_italic",
+            donor_pack_ids=[],
+            personal_letter_bias={},
+            style=base_style,
+        ),
     )
+    # Wide hand WITHOUT auto-fit: 73 words spill onto the empty 8th ruled slot
     get_settings_store().update(AppSettingsUpdate(gravity={"auto_fit_height": False}))
     wide = get_pipeline_engine().rebuild_page(0)
     spill = wide.block_map()["slot-p0-line-10"]
@@ -265,11 +280,8 @@ def test_wide_handwriting_spills_to_8th_slot_and_autofit_prevents_collisions(
     assert wide.warnings_count > 0  # collisions honestly flagged when auto-fit is off
 
     # Extreme ascenders/descenders WITH auto-fit: transient profile view tucks proportions
-    reg.patch(pid, ProfilePatchRequest(style=orig.style.model_dump()))
-    reg.patch(
-        pid,
-        ProfilePatchRequest(style={"ascender_scale": 1.35, "descender_scale": 1.35, "capital_scale": 1.25}),
-    )
+    extreme_style = StyleParams(ascender_scale=1.35, descender_scale=1.35, capital_scale=1.25).model_dump()
+    reg.patch(pid, ProfilePatchRequest(style=extreme_style))
     get_settings_store().update(AppSettingsUpdate(gravity={"auto_fit_height": True}))
     fitted = get_pipeline_engine().rebuild_page(0)
     collisions = [b.id for b in fitted.blocks if b.collision_warning]
@@ -287,6 +299,19 @@ def test_table_virtual_grid_sync_and_match_source_sync_toggle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert client.post("/api/documents/demo").status_code == 200
+    pid0 = get_handwriting_session().active_profile_id
+    if pid0:
+        from backend.app.services.handwriting.models import StyleParams
+
+        get_profile_registry().patch(
+            pid0,
+            ProfilePatchRequest(
+                base_pack_id="bellota_italic",
+                donor_pack_ids=[],
+                personal_letter_bias={},
+                style=StyleParams().model_dump(),
+            ),
+        )
     page = _prepare_krn_with_ocr(client)
     tbl = [b for b in page.blocks if b.kind == "table_text"]
     assert len(tbl) == 2

@@ -7,6 +7,7 @@ from backend.app.api.routes import (
     documents,
     exports,
     handwriting,
+    handwriting_packs,
     health,
     ocr,
     pipeline,
@@ -21,6 +22,7 @@ api_router.include_router(documents.router)
 api_router.include_router(project.router)
 api_router.include_router(analysis.router)
 api_router.include_router(handwriting.router)
+api_router.include_router(handwriting_packs.router)
 api_router.include_router(ocr.router)
 api_router.include_router(pipeline.router)
 api_router.include_router(exports.router)

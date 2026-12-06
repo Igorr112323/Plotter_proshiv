@@ -405,7 +405,14 @@ def test_200_sequential_profiles_unique_fast_and_clone_detected(tmp_path: Path) 
     draft = reg.generate(GenerateProfileRequest()).profile
     reg.patch(
         draft.id,
-        ProfilePatchRequest(style=last.style.model_dump(), allograph_signature=last.allograph_signature),
+        ProfilePatchRequest(
+            style=last.style.model_dump(),
+            allograph_signature=last.allograph_signature,
+            base_pack_id=last.base_pack_id,
+            donor_pack_ids=last.donor_pack_ids,
+            hybrid_mix=last.hybrid_mix,
+            personal_letter_bias=last.personal_letter_bias,
+        ),
     )
     clone = reg.patch(
         draft.id,
@@ -432,8 +439,9 @@ def test_generation_stays_under_150ms_with_500_committed_profiles_cold_db(tmp_pa
     lib = get_glyph_library()
     for i in range(500):
         arch = ARCHETYPES[tuple(ARCHETYPES)[i % 5]]
-        styles, sigs, _ = reg._sample_candidates(arch, 1, rng)
+        styles, sigs, _, pack_specs = reg._sample_candidates(arch, 1, rng)
         st = StyleParams.model_validate(styles[0])
+        base_id, donors, mixes, bias = pack_specs[0]
         p = HandwritingProfile(
             id=uuid.uuid4().hex,
             name=f"Bulk {i}",
@@ -445,6 +453,10 @@ def test_generation_stays_under_150ms_with_500_committed_profiles_cold_db(tmp_pa
             style=st,
             allograph_signature=sigs[0],
             feature_vector=encode_feature_vector(st),
+            base_pack_id=base_id,
+            donor_pack_ids=donors,
+            hybrid_mix=mixes,
+            personal_letter_bias=bias,
         )
         reg._save(p)
     assert lib is not None
