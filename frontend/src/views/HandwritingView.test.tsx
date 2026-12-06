@@ -116,6 +116,20 @@ describe('Stage 3 UI: HandwritingView & SheetCanvas demo layers', () => {
     vi.clearAllTimers();
   });
 
+  it('uses the document pen for saved profile-card geometry', async () => {
+    const state = makeHwState({ ink_color: '#28429C', pen_width_mm: 0.225, ink_opacity: 0.88 });
+    const profile = makeProfile({
+      sample_preview_svg: '<svg><g id="preview-ink" stroke="#000000"><path d="M0 0L1 1"/></g></svg>',
+    });
+    useHandwritingStore.setState({ state, profiles: [profile], draft: profile });
+    const { container } = render(<HandwritingView />);
+    const preview = container.querySelector<HTMLElement>('.profile-card-preview');
+    expect(preview?.style.getPropertyValue('--preview-ink-color')).toBe('#28429C');
+    expect(preview?.style.getPropertyValue('--preview-ink-width')).toBe('0.225');
+    expect(preview?.style.getPropertyValue('--preview-ink-opacity')).toBe('0.88');
+    await waitFor(() => expect(apiMock.renderHandwritingText).toHaveBeenCalled());
+  });
+
   it('renders live strokes, edits slant slider, switches allograph and applies to sheet', async () => {
     render(<HandwritingView />);
 

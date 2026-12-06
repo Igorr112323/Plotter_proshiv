@@ -691,3 +691,91 @@ def test_pdf_ink_width_uses_red_absorption_not_binary_area(monkeypatch: pytest.M
     assert darker.calibrated and lighter.calibrated
     assert darker.ink_color == lighter.ink_color
     assert darker.pen_width_mm > lighter.pen_width_mm + 0.02
+
+
+def test_document_pen_is_consistent_in_svg_and_pdf(client: TestClient) -> None:
+    import fitz
+
+    assert client.post("/api/documents/demo").status_code == 200
+    state = client.patch(
+        "/api/handwriting/state",
+        json={
+            "pen_preset": "pdf_ballpoint",
+            "pen_width_mm": 0.21,
+            "ink_color": "#2A469F",
+            "ink_opacity": 0.88,
+            "demo_enabled": True,
+        },
+    )
+    assert state.status_code == 200, state.text
+    svg = client.get("/api/exports/page.svg")
+    assert svg.status_code == 200
+    assert 'stroke="#2A469F"' in svg.text
+    assert 'stroke-width="0.210"' in svg.text
+    assert 'opacity="0.880"' in svg.text
+    response = client.get("/api/exports/page.pdf")
+    assert response.status_code == 200
+    with fitz.open(stream=response.content, filetype="pdf") as pdf:
+        page = pdf[0]
+        assert page.rect.width == pytest.approx(210 * 72 / 25.4, abs=0.2)
+        drawings = [d for d in page.get_drawings() if d.get("color")]
+        assert drawings
+        for drawing in drawings:
+            assert drawing["color"] == pytest.approx((42 / 255, 70 / 255, 159 / 255), abs=0.01)
+            assert drawing["width"] == pytest.approx(0.21 * 72 / 25.4, abs=0.01)
+            assert drawing["stroke_opacity"] == pytest.approx(0.88, abs=0.01)
+
+
+def test_section3_red_ink_absorption_matches_original(client: TestClient, krn_analysis: object) -> None:
+    from backend.app.services.handwriting.raster_ink import draw_physical_ink
+    from backend.app.services.handwriting.registry import get_profile_registry
+    from backend.app.services.ocr.crops import load_aligned_source
+    from backend.app.services.pdf_analyzer.models import DocumentAnalysis
+
+    assert isinstance(krn_analysis, DocumentAnalysis)
+    assert client.post("/api/documents/demo").status_code == 200
+    assert client.patch("/api/ocr/settings", json={"provider": "manual_edit"}).status_code == 200
+    built = client.post("/api/pipeline/build", json={"page_index": 0, "run_ocr": True})
+    assert built.status_code == 200, built.text
+    reg = get_profile_registry()
+    profile = reg.generate(GenerateProfileRequest(archetype="school", seed=20261205, candidates=32)).profile
+    assert reg.patch(profile.id, ProfilePatchRequest(base_pack_id="propis", donor_pack_ids=[]))
+    assert client.patch("/api/handwriting/state", json={"active_profile_id": profile.id}).status_code == 200
+    rebuilt = client.post("/api/pipeline/pages/0/rebuild")
+    assert rebuilt.status_code == 200, rebuilt.text
+    lines = [
+        b
+        for b in rebuilt.json()["blocks"]
+        if b["kind"] == "lined_text" and (b["target_baseline_mm"] or 0) > 100
+    ]
+    assert len([b for b in lines if b["text"]]) == 7
+    source = load_aligned_source(krn_analysis, 0)
+    assert source is not None
+    scale = source.px_per_mm
+    x0, x1 = 24, 190
+    y0 = min(b["target_baseline_mm"] for b in lines) - 5
+    y1 = max(b["target_baseline_mm"] for b in lines) + 2
+    original = source.rgb[round(y0 * scale) : round(y1 * scale), round(x0 * scale) : round(x1 * scale)]
+    image = np.full_like(original, 255)
+    state = client.get("/api/handwriting/state").json()
+    color = tuple(bytes.fromhex(state["ink_color"].lstrip("#")))
+    draw_physical_ink(
+        image,
+        [stroke for b in lines for stroke in b["strokes_mm"]],
+        px_per_mm=scale,
+        ox_px=-round(x0 * scale),
+        oy_px=-round(y0 * scale),
+        color=color,
+        width_mm=state["pen_width_mm"],
+        opacity=state["ink_opacity"],
+    )
+
+    def blue_red_absorption(rgb: np.ndarray) -> int:
+        red, green, blue = (rgb[:, :, i].astype(np.int16) for i in range(3))
+        mask = (blue - red > 15) & (blue - green > 7) & ((blue - green) * 10 > (blue - red) * 6) & (red < 245)
+        return int((255 - red[mask]).sum())
+
+    source_mass = blue_red_absorption(original)
+    assert source_mass > 0
+    ratio = blue_red_absorption(image) / source_mass
+    assert 0.8 <= ratio <= 1.2, f"section 3 red absorption ratio: {ratio:.3f}"

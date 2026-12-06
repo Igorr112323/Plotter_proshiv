@@ -1,9 +1,10 @@
-"""Export endpoints. Stage 1 ships a real physical-mm SVG page export."""
+"""Physical-mm vector page exports."""
 
 from __future__ import annotations
 
 from typing import Annotated
 
+import fitz
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
 
@@ -101,4 +102,20 @@ async def export_page_svg(
         content=svg.encode("utf-8"),
         media_type="image/svg+xml",
         headers={"Content-Disposition": content_disposition(filename)},
+    )
+
+
+@router.get("/page.pdf")
+async def export_page_pdf(
+    page: Annotated[int, Query(ge=0)] = 0,
+    include_safe_zone: Annotated[bool, Query()] = False,
+) -> Response:
+    """Convert the same vector page as SVG to PDF, preserving physical units and ink."""
+    svg = await export_page_svg(page=page, include_safe_zone=include_safe_zone)
+    with fitz.open(stream=svg.body, filetype="svg") as doc:
+        pdf = doc.convert_to_pdf()
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": content_disposition(f"inkflow-page-{page + 1}.pdf")},
     )

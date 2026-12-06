@@ -496,11 +496,15 @@ def build_active_handwriting_group(
         strokes: list[list[Point2]] = []
         pipeline_page = get_pipeline_store().get_page(page_index) if _session.use_pipeline else None
         if p is None and pipeline_page is None:
-            empty_group = (
-                '  <g id="handwriting" fill="none" stroke="#1D3C96" stroke-width="0.27" '
-                'stroke-linecap="round" stroke-linejoin="round" />'
+            return (
+                strokes_to_svg_group(
+                    [],
+                    ink_color=_session.ink_color,
+                    pen_width_mm=_session.pen_width_mm,
+                    opacity=_session.ink_opacity,
+                ),
+                None,
             )
-            return empty_group, None
         if pipeline_page is not None:
             strokes.extend(pipeline_page.strokes_mm)
         elif p is not None and _session.demo_enabled:

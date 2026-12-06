@@ -222,3 +222,10 @@ input[type='range'].mac-slider:disabled {
 .animate-spin-slow {
   animation: spin-slow 0.9s linear infinite;
 }
+
+/* Profile samples are geometry snapshots; ink belongs to the current document. */
+.profile-card-preview [id="preview-ink"] {
+  stroke: var(--preview-ink-color);
+  stroke-width: var(--preview-ink-width);
+  opacity: var(--preview-ink-opacity);
+}

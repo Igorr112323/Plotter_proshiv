@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -90,6 +90,12 @@ function ProfileListItem({
   onSelect: () => void;
 }) {
   const warn = profile.has_collision_warning;
+  const sessionPen = useHandwritingStore((s) => s.state);
+  const previewStyle = {
+    '--preview-ink-color': sessionPen?.ink_color ?? '#2A469F',
+    '--preview-ink-width': sessionPen?.pen_width_mm ?? 0.21,
+    '--preview-ink-opacity': sessionPen?.ink_opacity ?? 0.88,
+  } as CSSProperties;
   return (
     <button
       type="button"
@@ -109,7 +115,8 @@ function ProfileListItem({
       {profile.sample_preview_svg ? (
         <div
           aria-hidden
-          className="pointer-events-none mt-1.5 overflow-hidden rounded-[7px] border border-hairline/60 bg-white px-1.5 py-0.5 [&>svg]:block [&>svg]:h-[26px] [&>svg]:w-full"
+          style={previewStyle}
+          className="profile-card-preview pointer-events-none mt-1.5 overflow-hidden rounded-[7px] border border-hairline/60 bg-white px-1.5 py-0.5 [&>svg]:block [&>svg]:h-[26px] [&>svg]:w-full"
           dangerouslySetInnerHTML={{ __html: profile.sample_preview_svg }}
         />
       ) : null}
