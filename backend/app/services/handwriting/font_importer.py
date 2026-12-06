@@ -245,6 +245,10 @@ def _extract_chains(
             if ekey in visited_edges:
                 continue
             visited_edges.add(ekey)
+            if start in owner and owner.get(nxt) == owner[start]:
+                # Internal cluster edges are represented by the junction centre,
+                # not independent tiny strokes (which produce loops and whiskers).
+                continue
             path = [start, nxt]
             prev, cur = start, nxt
             while True:
@@ -398,7 +402,7 @@ def skeletonize_mask(
         xy = _chain_xy(c.pts)
         segments.append((xy, c.node_a, c.node_b))
 
-    # Join half-edges inside every cluster by minimum turn angle (maximum outward dot)
+    # Opposite outward tangents continue straight through a junction (minimum dot).
     active_at_cluster: dict[int, list[int]] = {}
     for seg_i, (_xy, na, nb) in enumerate(segments):
         for is_start, nd in ((True, na), (False, nb)):
@@ -433,13 +437,13 @@ def skeletonize_mask(
         if len(remaining) == 4:
             rem = sorted(remaining)
             best4: tuple[int, int, int, int] | None = None
-            best_score = -3.0
+            best_score = 3.0
             for (a, b), (c, d) in (((0, 1), (2, 3)), ((0, 2), (1, 3)), ((0, 3), (1, 2))):
                 h1, h2, h3, h4 = rem[a], rem[b], rem[c], rem[d]
                 if h1 // 2 == h2 // 2 or h3 // 2 == h4 // 2:
                     continue
                 sc = float(np.dot(vecs[h1], vecs[h2]) + np.dot(vecs[h3], vecs[h4]))
-                if sc > best_score:
+                if sc < best_score:
                     best_score = sc
                     best4 = (h1, h2, h3, h4)
             if best4 is not None:
@@ -454,10 +458,10 @@ def skeletonize_mask(
             vmat = np.vstack([vecs[h] for h in rem])
             dots = vmat @ vmat.T
             seg_ids = np.asarray([h // 2 for h in rem])
-            dots[seg_ids[:, None] == seg_ids[None, :]] = -10.0
-            flat = int(np.argmax(dots))
+            dots[seg_ids[:, None] == seg_ids[None, :]] = 10.0
+            flat = int(np.argmin(dots))
             i, j = divmod(flat, len(rem))
-            if float(dots[i, j]) <= -5.0:
+            if float(dots[i, j]) >= 5.0:
                 break
             a, b = rem[i], rem[j]
             next_from_he[a] = (b, center)
@@ -484,7 +488,7 @@ def skeletonize_mask(
                 break
             visited_seg.add(si)
             xy = segments[si][0]
-            directed = xy[::-1] if at_start else xy  # enter at `he` end, leave at opposite end
+            directed = xy if at_start else xy[::-1]  # enter at `he` end, leave at opposite end
             pts_acc.append(directed)
             exit_he = si * 2 + (1 if at_start else 0)
             if exit_he == start_he:

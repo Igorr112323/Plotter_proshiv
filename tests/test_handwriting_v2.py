@@ -851,3 +851,30 @@ def test_propis_digits_are_clean_monoline_geometry() -> None:
         assert not allos[0].ligature_allowed
         assert len(allos[0].strokes) == (2 if ch == "4" else 1)
         assert not allos[0].post
+
+
+def test_skeleton_junction_trace_preserves_straight_continuations() -> None:
+    import cv2
+
+    from backend.app.services.handwriting.font_importer import skeletonize_mask
+
+    mask = np.zeros((100, 100), dtype=np.uint8)
+    cv2.line(mask, (10, 50), (90, 50), 255, 5)
+    cv2.line(mask, (50, 10), (50, 90), 255, 5)
+    strokes, closed = skeletonize_mask(mask)
+    assert len(strokes) == 2 and not any(closed)
+    for stroke in strokes:
+        distance = float(np.linalg.norm(stroke[-1] - stroke[0]))
+        length = float(np.linalg.norm(np.diff(stroke, axis=0), axis=1).sum())
+        assert 75 < distance < 90
+        assert length / distance < 1.1
+    directions = [np.abs(s[-1] - s[0]) for s in strokes]
+    assert max(d[0] for d in directions) > 75
+    assert max(d[1] for d in directions) > 75
+
+
+def test_scan_student_rejects_visually_broken_allographs() -> None:
+    pack = get_pack_store().get("scan_student")
+    assert "scan_student_v1" not in {a.id for a in pack.glyphs["б"]}
+    assert "scan_student_v3" not in {a.id for a in pack.glyphs["4"]}
+    assert len(pack.glyphs["б"]) == 3 and len(pack.glyphs["4"]) == 2

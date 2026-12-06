@@ -125,6 +125,10 @@ def bake_all(
                 pack_id=pid,
                 name_ru=title,
             )
+            # Visual gate: б variant 1 loses its bowl; 4 variant 3 loses
+            # its crossbar. Keep the other scanned allographs, not a fake glyph.
+            for ch, bad_id in (("б", "scan_student_v1"), ("4", "scan_student_v3")):
+                pack.glyphs[ch] = [a for a in pack.glyphs[ch] if a.id != bad_id]
         else:
             opts: ImporterOptions = DEFAULT_OPTIONS
             if pid == "shantell_italic":
@@ -145,9 +149,8 @@ def bake_all(
         )
 
     outline_todo = [s for s in OUTLINE_SPECS if (not only or s[0] in only or s[5] in only)]
-    if only:
-        extra = [s for s in OUTLINE_SPECS if s[0] == "caveat"]
-        outline_todo = list(dict.fromkeys([*outline_todo, *extra]))
+    # A selective bake uses already-baked donors, rather than unexpectedly
+    # rebuilding and rewriting unrelated outline packs.
     for s in outline_todo:
         _bake_one(s)
 
@@ -176,8 +179,9 @@ def bake_all(
         by_id = {m["pack_id"]: m for m in manifest}
     else:
         by_id = {}
+    targets = set(packs)
     for pid, *_rest, donor_id in [*OUTLINE_SPECS, *PLOTTERM_SPECS]:
-        if pid not in packs:
+        if pid not in targets:
             continue
         pack = packs[pid]
         donors: list[str] = ([donor_id] if donor_id else []) + ["balsamiq_italic"]

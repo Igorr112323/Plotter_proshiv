@@ -201,6 +201,7 @@
   {
     "pack_id": "scan_student",
     "name_ru": "Живой студенческий конспект (сканы)",
+    "pack_category": "cursive",
     "author": "",
     "source_format": "scan",
     "source_url": "",
@@ -208,17 +209,17 @@
     "license_file": "",
     "builtin": true,
     "connected": true,
-    "inherent_slant_deg": 7.58,
+    "inherent_slant_deg": 7.19,
     "cap_height": 1.85,
-    "ascender_height": 1.642,
-    "descender_depth": 0.433,
+    "ascender_height": 1.645,
+    "descender_depth": 0.439,
     "mean_advance": 1.0298,
     "coverage": 101,
     "missing_required": [],
     "tags": [],
     "description_ru": "",
-    "allographs": 350,
-    "size_bytes": 91325
+    "allographs": 348,
+    "size_bytes": 71633
   },
   {
     "pack_id": "shantell_italic",

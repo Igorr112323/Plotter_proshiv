@@ -3,7 +3,7 @@
 These are observations, not approvals for automatic use. The final gate must inspect complete rendered words, every required character and digits, and the actual skeletons at document scale.
 
 - **propis**: replaced all ten noisy donor digits with hand-drawn monoline forms, including open `3` and `5`; the digit strip was inspected and is legible. The base has not passed the gate: its Cyrillic word rendering and donor-filled characters still need inspection and cleanup.
-- **scan_student**: the sampled skeleton has doubled strokes and small spurs, particularly in `д`, `в` and `0`. It needs cleaning and table/spacing inspection before it can pass.
+- **scan_student**: rebuilt after correcting traversal direction, junction tangent pairing, and removal of internal junction edges. The inspected first-allograph strip and all four key-letter variants show substantially fewer double passes; visually broken `б` variant 1 and `4` variant 3 were removed. The full text audit still shows cramped joins and overlapping capitals, and table-size text has not yet been validated. This is not a final gate pass.
 - **Miama** (Google Fonts, OFL): the downloaded font lacks all tested Cyrillic lowercase letters, so cannot pass the Russian cursive gate without another source.
 - **Marck Script** (Google Fonts, OFL): the original font has Russian cursive letterforms, but its automatically imported skeleton shows loops and extra internal lines. It is not approved as an automatically generated pack without skeleton cleanup and another visual gate.
 - **Pecita** (googlefonts/pecita, OFL): the original font has cursive forms and distinctive overbars, but the imported skeleton shows extra internal lines. Not approved without cleanup and another visual gate.
