@@ -20,7 +20,8 @@ def failure_excerpt(text: str) -> str:
             text = text[max(0, idx - 40) :]
             break
     if len(text) > MAX_CHARS:
-        text = "...\n" + text[-MAX_CHARS:]
+        half = (MAX_CHARS - 10) // 2
+        text = text[:half] + "\n...\n" + text[-half:]
     return text
 
 

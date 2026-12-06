@@ -37,11 +37,15 @@ _VAULT_SLOT = "ocr_vision_api_key"
 _DWord = ctypes.c_uint32
 _Bool = ctypes.c_int32
 _BytePtr = ctypes.POINTER(ctypes.c_ubyte)
-_BlobPtr = ctypes.POINTER("_DataBlob")
 
 
 class _DataBlob(ctypes.Structure):
     _fields_ = [("cbData", _DWord), ("pbData", _BytePtr)]
+
+
+# A string forward declaration is not resolved automatically by ctypes. Passing
+# byref(_DataBlob()) through such an incomplete pointer can crash the interpreter.
+_BlobPtr = ctypes.POINTER(_DataBlob)
 
 
 def _make_blob(data: bytes) -> tuple[_DataBlob, ctypes.Array]:

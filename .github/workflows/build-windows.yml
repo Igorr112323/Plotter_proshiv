@@ -104,9 +104,10 @@ jobs:
         shell: pwsh
         run: |
           pytest -q 2>&1 | Tee-Object -FilePath pytest.log
-          if ($LASTEXITCODE -ne 0) {
+          $pytestExitCode = $LASTEXITCODE
+          if ($pytestExitCode -ne 0) {
             python scripts/ci_fail_annotation.py pytest.log
-            exit $LASTEXITCODE
+            exit $pytestExitCode
           }
 
       - name: Build React frontend

@@ -504,6 +504,9 @@ def test_dpapi_win32_abi_prototypes_and_64bit_localfree() -> None:
     from backend.app.services.ocr import vault as vault_mod
 
     blob_ptr = ctypes.POINTER(vault_mod._DataBlob)
+    # Native WinDLL prototypes must use the concrete pointer, not an unresolved
+    # ctypes string forward declaration (which can segfault during conversion).
+    assert vault_mod._BlobPtr is blob_ptr
     protect_proto = ctypes.CFUNCTYPE(
         ctypes.c_int32,
         blob_ptr,
