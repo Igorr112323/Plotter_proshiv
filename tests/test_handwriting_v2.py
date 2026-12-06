@@ -790,3 +790,31 @@ def test_propis_three_and_five_are_open_monoline_digits() -> None:
         assert len(digit.strokes) == 1 and not digit.post and not digit.closed_loops
         assert len(digit.strokes[0]) >= 10
         assert np.linalg.norm(np.asarray(digit.strokes[0][0]) - np.asarray(digit.strokes[0][-1])) > 1
+
+
+def test_generating_switching_and_partial_pen_edits_preserve_document_ink(client: TestClient) -> None:
+    assert client.post("/api/documents/demo").status_code == 200
+    patch = {
+        "pen_preset": "pdf_ballpoint",
+        "ink_color": "#28429C",
+        "pen_width_mm": 0.225,
+        "ink_opacity": 0.88,
+    }
+    assert client.patch("/api/handwriting/state", json=patch).status_code == 200
+    keys = ("pen_preset", "ink_color", "pen_width_mm", "ink_opacity")
+
+    def values() -> tuple:
+        state = client.get("/api/handwriting/state").json()
+        return tuple(state[k] for k in keys)
+
+    expected = tuple(patch[k] for k in keys)
+    first = client.get("/api/handwriting/state").json()["active_profile_id"]
+    # Save the existing profile so registry draft pruning does not remove it.
+    assert client.post(f"/api/handwriting/profiles/{first}/commit", json={}).status_code == 200
+    generated = client.post("/api/handwriting/profiles/generate", json={"seed": 145})
+    assert generated.status_code == 200, generated.text
+    assert values() == expected
+    assert client.patch("/api/handwriting/state", json={"active_profile_id": first}).status_code == 200
+    assert values() == expected
+    assert client.patch("/api/handwriting/state", json={"ink_opacity": 0.81}).status_code == 200
+    assert values() == (patch["pen_preset"], patch["ink_color"], patch["pen_width_mm"], 0.81)

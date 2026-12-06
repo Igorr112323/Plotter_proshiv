@@ -176,8 +176,8 @@ async def patch_state(patch: DemoStatePatch) -> HandwritingStateResponse:
             raise HTTPException(status_code=422, detail=f"Неизвестный пресет ручки: {patch.pen_preset}")
         preset, width, opacity = resolve_pen_params(
             patch.pen_preset or session.pen_preset,
-            patch.pen_width_mm,
-            patch.ink_opacity,
+            patch.pen_width_mm if patch.pen_width_mm is not None else session.pen_width_mm,
+            patch.ink_opacity if patch.ink_opacity is not None else session.ink_opacity,
             fields_set=patch.model_fields_set,
         )
         session.pen_preset = preset
@@ -206,13 +206,8 @@ async def generate_profile(req: GenerateProfileRequest | None = None) -> Generat
     resp = get_profile_registry().generate(req)
     # New unique hand becomes the active draft immediately (committed only on apply/save/export)
     session = get_handwriting_session()
+    # Geometry changes with the new profile; document ink remains independent.
     session.active_profile_id = resp.profile.id
-    session.pen_preset = resp.profile.pen_preset
-    session.pen_width_mm = resp.profile.pen_width_mm
-    session.ink_color = resp.profile.ink_color
-    session.ink_opacity = float(
-        PEN_PRESETS.get(resp.profile.pen_preset, PEN_PRESETS["ballpoint"])["ink_opacity"]
-    )
     return resp
 
 
