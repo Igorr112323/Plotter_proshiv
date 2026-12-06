@@ -168,7 +168,7 @@ Workflow `.github/workflows/build-windows.yml` запускается на пу�
 ## Проверка качества
 
 ```bash
-# Backend: линтер + 87 pytest-тестов (35 базовых/PDF + 27 почерка + 8 gravity/проект + 10 OCR + 7 pipeline)
+# Backend: линтер + 89 pytest-тестов (35 базовых/PDF + 27 почерка + 8 gravity/проект + 12 OCR + 7 pipeline)
 ruff check backend tests scripts
 pytest -q
 

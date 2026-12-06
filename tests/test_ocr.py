@@ -457,3 +457,138 @@ def test_ocr_rest_run_cache_hit_user_edit_guard_and_cancel(
     pub = store.update(OcrSettingsUpdate(preset="ollama"))
     assert pub.base_url == "http://127.0.0.1:11434/v1"
     assert get_ocr_service() is not None
+
+
+def test_ocr_cache_closes_every_sqlite_connection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows teardown deletes tmp_path: any leaked SQLite/WAL handle triggers WinError 32."""
+    import sqlite3
+
+    from backend.app.services.ocr import cache as cache_mod
+
+    real_connect = sqlite3.connect
+    opened: list[sqlite3.Connection] = []
+
+    def recording_connect(*args: object, **kwargs: object) -> sqlite3.Connection:
+        conn = real_connect(*args, **kwargs)
+        opened.append(conn)
+        return conn
+
+    monkeypatch.setattr(cache_mod.sqlite3, "connect", recording_connect)
+    cache = OcrCache(tmp_path / "ocr_cache.db")
+    key = make_cache_key(
+        provider="vision_api",
+        protocol="openai_compatible",
+        base_url="https://api.example.com/v1",
+        model="m",
+        kind="lined_section",
+        png_bytes=make_test_png(),
+    )
+    res = OcrBlockResult(block_id="b1", text="жнея", confidence=0.98, provider="vision_api")
+    cache.put_many([(key, "b1", res)])
+    assert cache.get(key, block_id="b1") == res
+    assert cache.count() == 1
+    assert cache.debug_dump_keys()
+    assert cache.clear() == 1
+
+    assert len(opened) >= 6
+    for conn in opened:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            conn.execute("SELECT 1")
+
+
+def test_dpapi_win32_abi_prototypes_and_64bit_localfree() -> None:
+    """Exercise real ctypes prototypes: LPCWSTR desc, fixed DWORD/BOOL, untruncated HLOCAL free."""
+    import ctypes
+    from types import SimpleNamespace
+
+    from backend.app.services.ocr import vault as vault_mod
+
+    blob_ptr = ctypes.POINTER(vault_mod._DataBlob)
+    protect_proto = ctypes.CFUNCTYPE(
+        ctypes.c_int32,
+        blob_ptr,
+        ctypes.c_wchar_p,
+        blob_ptr,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        blob_ptr,
+    )
+    unprotect_proto = ctypes.CFUNCTYPE(
+        ctypes.c_int32,
+        blob_ptr,
+        ctypes.POINTER(ctypes.c_wchar_p),
+        blob_ptr,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        blob_ptr,
+    )
+    free_proto = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p)
+
+    allocated: dict[int, ctypes.Array] = {}
+    freed: list[int] = []
+    descriptions: list[str | None] = []
+    fail_next = {"protect": False}
+
+    def _read_blob(ptr: object) -> bytes:
+        b = ctypes.cast(ptr, blob_ptr).contents
+        return ctypes.string_at(b.pbData, b.cbData)
+
+    @protect_proto
+    def fake_protect(p_in, desc, p_ent, _reserved, _prompt, flags, p_out):
+        expected_size = 16 if ctypes.sizeof(ctypes.c_void_p) == 8 else 8
+        assert ctypes.sizeof(vault_mod._DataBlob) == expected_size
+        assert flags == 1
+        assert _read_blob(p_ent) == vault_mod._ENTROPY
+        descriptions.append(desc)
+        if fail_next["protect"]:
+            return 0
+        raw = bytes(b ^ 0xA5 for b in _read_blob(p_in))
+        buf = (ctypes.c_ubyte * max(1, len(raw)))(*(raw or b"\x00"))
+        addr = ctypes.addressof(buf)
+        allocated[addr] = buf
+        out = ctypes.cast(p_out, blob_ptr).contents
+        out.cbData = len(raw)
+        out.pbData = ctypes.cast(buf, vault_mod._BytePtr)
+        return 1
+
+    @unprotect_proto
+    def fake_unprotect(p_in, p_desc, p_ent, _reserved, _prompt, flags, p_out):
+        if p_desc:
+            p_desc[0] = "InkFlow Studio OCR API key"
+        assert flags == 1
+        assert _read_blob(p_ent) == vault_mod._ENTROPY
+        raw = bytes(b ^ 0xA5 for b in _read_blob(p_in))
+        buf = (ctypes.c_ubyte * max(1, len(raw)))(*(raw or b"\x00"))
+        addr = ctypes.addressof(buf)
+        allocated[addr] = buf
+        out = ctypes.cast(p_out, blob_ptr).contents
+        out.cbData = len(raw)
+        out.pbData = ctypes.cast(buf, vault_mod._BytePtr)
+        return 1
+
+    @free_proto
+    def fake_free(addr):
+        freed.append(int(addr or 0))
+        allocated.pop(int(addr or 0), None)
+        return None
+
+    protect, unprotect = vault_mod._bind_dpapi(
+        SimpleNamespace(CryptProtectData=fake_protect, CryptUnprotectData=fake_unprotect),
+        SimpleNamespace(LocalFree=fake_free),
+    )
+    for secret in ("sk-live-Жнея-КРН-2.1-998877", ""):
+        plain = secret.encode("utf-8")
+        blob = protect(plain)
+        assert blob != plain or not plain
+        assert unprotect(blob) == plain
+
+    assert descriptions == ["InkFlow Studio OCR API key"] * 2
+    assert allocated == {}
+    if ctypes.sizeof(ctypes.c_void_p) == 8:
+        assert all(a > 0xFFFFFFFF for a in freed), "Expected real 64-bit heap addresses"
+
+    fail_next["protect"] = True
+    with pytest.raises(OSError, match="CryptProtectData failed"):
+        protect(b"x")

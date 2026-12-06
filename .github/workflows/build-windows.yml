@@ -48,7 +48,13 @@ jobs:
           ruff format --check backend tests
 
       - name: Pytest (backend)
-        run: pytest
+        shell: bash
+        run: |
+          set -o pipefail
+          pytest -q 2>&1 | tee /tmp/pytest.log || {
+            python scripts/ci_fail_annotation.py /tmp/pytest.log
+            exit 1
+          }
 
       - name: Frontend install, lint & unit tests
         working-directory: frontend
@@ -96,7 +102,12 @@ jobs:
 
       - name: Pytest on Windows (path & encoding checks)
         shell: pwsh
-        run: pytest
+        run: |
+          pytest -q 2>&1 | Tee-Object -FilePath pytest.log
+          if ($LASTEXITCODE -ne 0) {
+            python scripts/ci_fail_annotation.py pytest.log
+            exit $LASTEXITCODE
+          }
 
       - name: Build React frontend
         working-directory: frontend

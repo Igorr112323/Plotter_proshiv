@@ -20,7 +20,6 @@ import sys
 import threading
 import uuid
 from collections.abc import Callable
-from ctypes import wintypes
 from pathlib import Path
 
 from backend.app.core.config import get_settings
@@ -32,60 +31,153 @@ _CRYPTPROTECT_UI_FORBIDDEN = 0x01
 _VAULT_SLOT = "ocr_vision_api_key"
 
 
+# Fixed-width Win32 ABI types: ctypes.wintypes maps DWORD/BOOL to c_ulong/c_long, which are
+# 8 bytes on LP64 POSIX instead of the Win32 32-bit width. Keep the layout exact on every OS
+# so the binding can also be verified against CFUNCTYPE doubles in Linux CI.
+_DWord = ctypes.c_uint32
+_Bool = ctypes.c_int32
+_BytePtr = ctypes.POINTER(ctypes.c_ubyte)
+_BlobPtr = ctypes.POINTER("_DataBlob")
+
+
 class _DataBlob(ctypes.Structure):
-    _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+    _fields_ = [("cbData", _DWord), ("pbData", _BytePtr)]
 
 
 def _make_blob(data: bytes) -> tuple[_DataBlob, ctypes.Array]:
-    buf = ctypes.create_string_buffer(data, max(1, len(data)))
-    blob = _DataBlob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
-    return blob, buf
+    buf = (ctypes.c_ubyte * max(1, len(data)))(*(data or b"\x00"))
+    return _DataBlob(len(data), ctypes.cast(buf, _BytePtr)), buf
+
+
+def _last_win_error() -> int:
+    get_err = getattr(ctypes, "get_last_error", None)
+    return int(get_err()) if callable(get_err) else 0
+
+
+def _bind_dpapi(
+    crypt32: object,
+    kernel32: object,
+) -> tuple[Callable[[bytes], bytes], Callable[[bytes], bytes]]:
+    """Bind CryptProtectData / CryptUnprotectData / LocalFree with explicit Win32 prototypes.
+
+    Without argtypes ctypes rejects Python ``str`` for LPCWSTR, and without ``restype=c_void_p``
+    64-bit HLOCAL addresses get truncated to 32 bits.
+    """
+
+    def _declare(fn: object, argtypes: list[object], restype: object) -> object:
+        # WinDLL exports need explicit prototypes; CFUNCTYPE doubles already carry _argtypes_
+        # on their class, and mutating .argtypes on a callback instance corrupts its ffi call.
+        if getattr(type(fn), "_argtypes_", None) is None:
+            fn.argtypes = argtypes  # type: ignore[attr-defined]
+            fn.restype = restype  # type: ignore[attr-defined]
+        return fn
+
+    protect_fn = _declare(
+        crypt32.CryptProtectData,  # type: ignore[attr-defined]
+        [
+            _BlobPtr,
+            ctypes.c_wchar_p,
+            _BlobPtr,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            _DWord,
+            _BlobPtr,
+        ],
+        _Bool,
+    )
+    unprotect_fn = _declare(
+        crypt32.CryptUnprotectData,  # type: ignore[attr-defined]
+        [
+            _BlobPtr,
+            ctypes.POINTER(ctypes.c_wchar_p),
+            _BlobPtr,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            _DWord,
+            _BlobPtr,
+        ],
+        _Bool,
+    )
+    local_free = _declare(
+        kernel32.LocalFree,  # type: ignore[attr-defined]
+        [ctypes.c_void_p],
+        ctypes.c_void_p,
+    )
+
+    def _free(blob: _DataBlob) -> None:
+        addr = ctypes.cast(blob.pbData, ctypes.c_void_p)
+        if addr.value:
+            local_free(addr)
+
+    def _protect(plaintext: bytes) -> bytes:
+        in_blob, _in_buf = _make_blob(plaintext)
+        ent_blob, _ent_buf = _make_blob(_ENTROPY)
+        out_blob = _DataBlob()
+        ok = protect_fn(
+            ctypes.byref(in_blob),
+            "InkFlow Studio OCR API key",
+            ctypes.byref(ent_blob),
+            None,
+            None,
+            _CRYPTPROTECT_UI_FORBIDDEN,
+            ctypes.byref(out_blob),
+        )
+        if not ok:
+            err = _last_win_error()
+            raise OSError(err, f"CryptProtectData failed (Win32 {err})")
+        try:
+            return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        finally:
+            _free(out_blob)
+
+    def _unprotect(ciphertext: bytes) -> bytes:
+        in_blob, _in_buf = _make_blob(ciphertext)
+        ent_blob, _ent_buf = _make_blob(_ENTROPY)
+        out_blob = _DataBlob()
+        ok = unprotect_fn(
+            ctypes.byref(in_blob),
+            None,
+            ctypes.byref(ent_blob),
+            None,
+            None,
+            _CRYPTPROTECT_UI_FORBIDDEN,
+            ctypes.byref(out_blob),
+        )
+        if not ok:
+            err = _last_win_error()
+            raise OSError(err, f"CryptUnprotectData failed (Win32 {err})")
+        try:
+            return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        finally:
+            _free(out_blob)
+
+    return _protect, _unprotect
+
+
+_dpapi_fns: tuple[Callable[[bytes], bytes], Callable[[bytes], bytes]] | None = None
+_dpapi_lock = threading.Lock()
+
+
+def _system_dpapi() -> tuple[Callable[[bytes], bytes], Callable[[bytes], bytes]]:
+    global _dpapi_fns
+    with _dpapi_lock:
+        if _dpapi_fns is None:
+            if sys.platform != "win32":
+                raise OSError("Windows DPAPI is only available on win32")
+            windll = ctypes.WinDLL  # type: ignore[attr-defined]
+            _dpapi_fns = _bind_dpapi(
+                windll("crypt32", use_last_error=True),
+                windll("kernel32", use_last_error=True),
+            )
+        return _dpapi_fns
 
 
 def _windows_dpapi_protect(plaintext: bytes) -> bytes:
-    in_blob, _in_buf = _make_blob(plaintext)
-    ent_blob, _ent_buf = _make_blob(_ENTROPY)
-    out_blob = _DataBlob()
-    crypt32 = ctypes.windll.crypt32  # type: ignore[attr-defined]
-    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-    ok = crypt32.CryptProtectData(
-        ctypes.byref(in_blob),
-        "InkFlow Studio OCR API key",
-        ctypes.byref(ent_blob),
-        None,
-        None,
-        _CRYPTPROTECT_UI_FORBIDDEN,
-        ctypes.byref(out_blob),
-    )
-    if not ok:
-        raise OSError(f"CryptProtectData failed: {ctypes.GetLastError()}")
-    try:
-        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
-    finally:
-        kernel32.LocalFree(out_blob.pbData)
+    return _system_dpapi()[0](plaintext)
 
 
 def _windows_dpapi_unprotect(ciphertext: bytes) -> bytes:
-    in_blob, _in_buf = _make_blob(ciphertext)
-    ent_blob, _ent_buf = _make_blob(_ENTROPY)
-    out_blob = _DataBlob()
-    crypt32 = ctypes.windll.crypt32  # type: ignore[attr-defined]
-    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-    ok = crypt32.CryptUnprotectData(
-        ctypes.byref(in_blob),
-        None,
-        ctypes.byref(ent_blob),
-        None,
-        None,
-        _CRYPTPROTECT_UI_FORBIDDEN,
-        ctypes.byref(out_blob),
-    )
-    if not ok:
-        raise OSError(f"CryptUnprotectData failed: {ctypes.GetLastError()}")
-    try:
-        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
-    finally:
-        kernel32.LocalFree(out_blob.pbData)
+    return _system_dpapi()[1](ciphertext)
 
 
 def mask_secret(secret: str | None) -> str | None:
