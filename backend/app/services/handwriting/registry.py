@@ -856,7 +856,9 @@ class ProfileRegistry:
             picks = rng.choice(len(entry.allographs), size=k, p=p)
             for j in range(k):
                 sigs[j][ch] = entry.allographs[int(picks[j])].id
-                weights_all[j][ch] = dict(norm_w)
+                # The distribution is identical for all candidates and is never
+                # mutated here; Pydantic validates/copies the winning profile.
+                weights_all[j][ch] = norm_w
 
         # Spread K candidates evenly across the archetype's compatible StrokePack bases
         available = {i.pack_id for i in get_pack_store().list_packs()}
