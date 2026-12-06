@@ -26,7 +26,8 @@ import {
 import { useAppStore } from '../store/useAppStore';
 import { GravityInspector } from '../components/layout/GravityInspector';
 import { useHandwritingStore, type ProfileFilter } from '../store/useHandwritingStore';
-import { INK_PRESETS } from '../lib/ink';
+import { resolvePen } from '../lib/ink';
+import { StrokePackStudio } from '../components/handwriting/StrokePackStudio';
 import {
   ACTION_LABELS,
   ARCHETYPE_HINTS,
@@ -204,10 +205,16 @@ function LivePreviewCard({ profile }: { profile: HandwritingProfile }) {
   const applyToSheet = useHandwritingStore((s) => s.applyToSheet);
   const patchDemo = useHandwritingStore((s) => s.patchDemo);
   const inkPreset = useAppStore((s) => s.settings.ink_preset);
+  const sessionOpacity = useHandwritingStore((s) => s.state?.ink_opacity);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const [showPenUp, setShowPenUp] = useState(false);
   const [applying, setApplying] = useState(false);
-  const ink = INK_PRESETS[inkPreset];
+  const resolved = resolvePen(inkPreset, profile.pen_preset);
+  const ink = {
+    color: profile.ink_color || resolved.color,
+    widthMm: profile.pen_width_mm ?? resolved.widthMm,
+  };
+  const inkOpacity = sessionOpacity ?? resolved.opacity;
 
   const strokes = useMemo(() => livePreview?.strokes_mm ?? [], [livePreview]);
   const paths = useMemo(() => strokes.map((s) => polylineToPath(s)), [strokes]);
@@ -288,7 +295,7 @@ function LivePreviewCard({ profile }: { profile: HandwritingProfile }) {
             strokeWidth={ink.widthMm}
             strokeLinecap="round"
             strokeLinejoin="round"
-            opacity={0.92}
+            opacity={inkOpacity}
           >
             {paths.map((d, i) => (
               <path key={i} d={d} />
@@ -323,7 +330,7 @@ function LivePreviewCard({ profile }: { profile: HandwritingProfile }) {
         <p className="tnum text-[11px] text-secondary">
           {metrics
             ? `${metrics.char_count} зн. · ${metrics.stroke_count} штрихов · ↓ ${(metrics.pen_down_mm / 1000).toFixed(2)} м · ↑ ${(metrics.pen_up_mm / 1000).toFixed(2)} м · ${metrics.elapsed_ms.toFixed(1)} мс`
-            : `34 параметра · seed ${profile.seed}`}
+            : `38 параметров · seed ${profile.seed}`}
         </p>
         <div className="flex items-center gap-1.5">
           <button
@@ -356,7 +363,7 @@ function StyleControls({ profile }: { profile: HandwritingProfile }) {
   const setAllograph = useHandwritingStore((s) => s.setAllograph);
   const forkSelected = useHandwritingStore((s) => s.forkSelected);
   const toggleLockSelected = useHandwritingStore((s) => s.toggleLockSelected);
-  const [group, setGroup] = useState<StyleGroupId>('geometry');
+  const [group, setGroup] = useState<StyleGroupId>('kinematics');
 
   const locked = profile.is_locked;
   const specs = group === 'allographs' ? [] : STYLE_SLIDERS[group];
@@ -441,6 +448,12 @@ function StyleControls({ profile }: { profile: HandwritingProfile }) {
       )}
 
       <div className={cn('max-h-[560px] overflow-y-auto px-4 py-2', locked && 'pointer-events-none opacity-55')}>
+        {group !== 'allographs' && group !== 'kinematics' && profile.base_pack_id && specs.some((sp) => sp.legacyOnly) && (
+          <p className="my-1.5 rounded-[8px] bg-app/70 px-2.5 py-1.5 text-[11px] leading-snug text-secondary">
+            Пункты с пометкой <span className="font-medium text-tertiary">v1</span> работают только на
+            процедурном движке Stage 3 — реальные контуры StrokePack берут форму из базы.
+          </p>
+        )}
         {group !== 'allographs' ? (
           specs.map((spec) => {
             const bounds = state?.style_bounds[spec.key] ?? [0, 1];
@@ -449,7 +462,9 @@ function StyleControls({ profile }: { profile: HandwritingProfile }) {
             return (
               <Slider
                 key={spec.key}
-                label={spec.label}
+                label={
+                  spec.legacyOnly && profile.base_pack_id ? `${spec.label} · v1` : spec.label
+                }
                 value={raw * scale}
                 min={bounds[0] * scale}
                 max={bounds[1] * scale}
@@ -665,7 +680,7 @@ export function HandwritingView() {
           <div>
             <h1 className="text-[24px] font-semibold tracking-[-0.025em] text-primary">Мои почерки</h1>
             <p className="mt-1 text-[13px] text-secondary">
-              Однолинейный синтез в миллиметрах · 158 знаков · 319 аллографов · ни одного повтора почерка
+              Реальные базы почерка + гибриды · AR(1) кинематика · 101/101 знак КРН · ни одного повтора почерка
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
@@ -846,7 +861,7 @@ export function HandwritingView() {
                         </div>
                         <p className="tnum px-1 text-[11px] text-secondary">
                           {dirty ? (saving ? 'сохранение…' : 'есть правки · автосохранение') : `обновлён ${formatDateRu(draft.updated_at)}`}
-                          {' · '}34 параметра · seed {draft.seed}
+                          {' · '}{draft.base_pack_id ? 'v2 · 38 параметров' : 'v1 · 34 параметра'} · seed {draft.seed}
                         </p>
                       </div>
                     </div>
@@ -903,6 +918,8 @@ export function HandwritingView() {
                     <UniquenessPanel profile={draft} />
                   </div>
                 </div>
+
+                <StrokePackStudio profile={draft} />
 
                 <LivePreviewCard profile={draft} />
 

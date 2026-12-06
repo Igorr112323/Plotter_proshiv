@@ -2,8 +2,8 @@ import { Check, Fingerprint, RefreshCw, Trash2 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { useHandwritingStore } from '../../store/useHandwritingStore';
 import { PAGE_PRESETS } from '../../lib/units';
-import { INK_PRESETS } from '../../lib/ink';
-import type { InkPreset, PageFormat } from '../../lib/types';
+import { INK_PRESETS, PEN_PRESETS } from '../../lib/ink';
+import type { InkPreset, PageFormat, PenPresetId } from '../../lib/types';
 import { Slider } from '../ui/Slider';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { AnalysisInfoSection, SelectedBlockSection } from './AnalysisSections';
@@ -247,8 +247,10 @@ export function Inspector() {
           <GravityInspector />
         </Section>
 
-        {/* Ink */}
-        <Section title="Чернила (превью)">
+        {/* Pen tip + Ink */}
+        <Section title="Перо и чернила">
+          <PenTipRow />
+
           <div className="grid grid-cols-2 gap-1.5">
             {Object.values(INK_PRESETS).map((ink) => {
               const active = settings.ink_preset === ink.id;
@@ -274,10 +276,55 @@ export function Inspector() {
             })}
           </div>
           <p className="mt-2 text-[11px] leading-snug text-tertiary">
-            Цвет и толщина влияют только на экранное превью и PDF/SVG — плоттер пишет установленной ручкой.
+            Перо задаёт физическую толщину штриха (0,22–0,45 мм) для экрана и SVG; плоттер пишет установленной ручкой.
           </p>
         </Section>
       </div>
     </aside>
+  );
+}
+
+
+function PenTipRow() {
+  const draft = useHandwritingStore((s) => s.draft);
+  const patchPackConfig = useHandwritingStore((s) => s.patchPackConfig);
+  const patchDemo = useHandwritingStore((s) => s.patchDemo);
+  const opacity = useHandwritingStore((s) => s.state?.ink_opacity);
+  const current = (draft?.pen_preset ?? 'ballpoint') as PenPresetId;
+  return (
+    <>
+      <div className="mb-2 grid grid-cols-4 gap-1" data-testid="inspector-pen-presets">
+        {(Object.keys(PEN_PRESETS) as PenPresetId[]).map((id) => {
+          const active = current === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              disabled={!draft || draft.is_locked}
+              onClick={() => patchPackConfig({ pen_preset: id })}
+              className={cn(
+                'rounded-[7px] border px-1 py-1 text-center transition-colors disabled:opacity-50',
+                active
+                  ? 'border-accent bg-accent-soft/70 text-primary'
+                  : 'border-hairline text-secondary hover:bg-[var(--bg-hover)]',
+              )}
+            >
+              <div className="text-[10.5px] font-medium leading-tight">{PEN_PRESETS[id].label_ru}</div>
+              <div className="tnum text-[10px] opacity-75">{PEN_PRESETS[id].pen_width_mm.toFixed(2)}</div>
+            </button>
+          );
+        })}
+      </div>
+      <Slider
+        label="Плотность чернил"
+        value={Math.round((opacity ?? PEN_PRESETS[current].ink_opacity) * 100)}
+        min={30}
+        max={100}
+        step={1}
+        digits={0}
+        unit="%"
+        onChange={(v) => void patchDemo({ ink_opacity: Number((v / 100).toFixed(2)) })}
+      />
+    </>
   );
 }

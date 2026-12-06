@@ -21,7 +21,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { useHandwritingStore } from '../../store/useHandwritingStore';
 import { blockNeedsReview, usePipelineStore } from '../../store/usePipelineStore';
 import { CSS_PX_PER_MM, clamp, formatMm } from '../../lib/units';
-import { INK_PRESETS } from '../../lib/ink';
+import { resolvePen } from '../../lib/ink';
 import { BLOCK_KIND_META } from '../../lib/blockMeta';
 import {
   applyHandLiveliness,
@@ -174,7 +174,16 @@ export function SheetCanvas() {
     [strokes, activePage, widthMm, heightMm, settings],
   );
 
-  const ink = INK_PRESETS[settings.ink_preset];
+  const hwPenPreset = useHandwritingStore((s) => s.state?.pen_preset ?? s.state?.active_profile?.pen_preset);
+  const hwPenWidth = useHandwritingStore((s) => s.state?.pen_width_mm);
+  const hwInkColor = useHandwritingStore((s) => s.state?.ink_color);
+  const hwInkOpacity = useHandwritingStore((s) => s.state?.ink_opacity);
+  const resolvedPen = resolvePen(settings.ink_preset, hwPenPreset);
+  const ink = {
+    color: hwInkColor || resolvedPen.color,
+    widthMm: hwPenWidth ?? resolvedPen.widthMm,
+    opacity: hwInkOpacity ?? resolvedPen.opacity,
+  };
   const pageStrokes = useMemo(
     () => strokes.filter((s) => s.pageIndex === activePage),
     [strokes, activePage],
@@ -666,7 +675,7 @@ export function SheetCanvas() {
           {layers.handwriting.visible && !holdingOriginal && (
             <g
               id="layer-handwriting"
-              opacity={layers.handwriting.opacity}
+              opacity={layers.handwriting.opacity * ink.opacity}
               fill="none"
               stroke={ink.color}
               strokeWidth={ink.widthMm}

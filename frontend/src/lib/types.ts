@@ -365,6 +365,10 @@ export interface StyleParams {
   size_jitter: number;
   slant_jitter_deg: number;
   cp_jitter: number;
+  hurry: number;
+  size_variability: number;
+  word_taper: number;
+  spacing_variability: number;
 }
 
 export type StyleParamKey = keyof StyleParams;
@@ -391,6 +395,61 @@ export interface HandwritingProfile {
   nearest_distance: number | null;
   has_collision_warning: boolean;
   min_uniqueness_distance: number;
+  // Stage 4.5 Human Handwriting Engine v2 (optional in older fixtures/backups)
+  engine_version?: number;
+  base_pack_id?: string;
+  donor_pack_ids?: string[];
+  hybrid_mix?: number[];
+  personal_letter_bias?: Record<string, number>;
+  pen_preset?: PenPresetId;
+  ink_color?: string;
+  pen_width_mm?: number;
+}
+
+export type PenPresetId = 'fine' | 'ballpoint' | 'gel' | 'fineliner';
+
+export interface PenPresetMeta {
+  label_ru: string;
+  pen_width_mm: number;
+  ink_opacity: number;
+}
+
+export interface PackInfo {
+  pack_id: string;
+  name_ru: string;
+  author: string;
+  source_format: string;
+  source_url?: string;
+  license: string;
+  builtin: boolean;
+  connected: boolean;
+  inherent_slant_deg: number;
+  cap_height: number;
+  ascender_height: number;
+  descender_depth: number;
+  mean_advance: number;
+  coverage: number;
+  missing_required: string[];
+  tags?: string[];
+  description_ru?: string;
+}
+
+export interface PackSummary {
+  info: PackInfo;
+  krn_coverage: number;
+  krn_total: number;
+  missing_krn: string[];
+  allographs: number;
+  max_variants_per_char: number;
+  size_bytes: number;
+  compatible_with: string[];
+}
+
+export interface PackListResponse {
+  packs: PackSummary[];
+  family_groups: string[];
+  pen_presets: Record<PenPresetId, PenPresetMeta>;
+  allowed_extensions: string[];
 }
 
 export interface UniquenessInfo {
@@ -426,6 +485,13 @@ export interface ProfilePatchRequest {
   style?: Partial<StyleParams> | null;
   allograph_signature?: Record<string, string> | null;
   allograph_weights?: Record<string, Record<string, number>> | null;
+  base_pack_id?: string | null;
+  donor_pack_ids?: string[] | null;
+  hybrid_mix?: number[] | null;
+  personal_letter_bias?: Record<string, number> | null;
+  pen_preset?: PenPresetId | null;
+  ink_color?: string | null;
+  pen_width_mm?: number | null;
 }
 
 export interface CommitProfileRequest {
@@ -459,8 +525,11 @@ export interface RenderTextRequest {
   max_width_mm?: number;
   line_pitch_mm?: number;
   max_lines?: number;
+  min_squeeze?: number;
   ink_color?: string;
   pen_width_mm?: number;
+  pen_preset?: PenPresetId;
+  ink_opacity?: number;
   flatten_tolerance_mm?: number;
   page_index?: number;
 }
@@ -507,6 +576,8 @@ export interface DemoSheetRequest {
   float_above_line_mm?: number;
   ink_color?: string;
   pen_width_mm?: number;
+  pen_preset?: PenPresetId;
+  ink_opacity?: number;
   seed_salt?: number;
 }
 
@@ -544,6 +615,9 @@ export interface HandwritingStateResponse {
   float_above_line_mm: number;
   ink_color: string;
   pen_width_mm: number;
+  pen_preset?: PenPresetId;
+  ink_opacity?: number;
+  pen_presets?: Record<PenPresetId, PenPresetMeta>;
   style_bounds: Record<string, [number, number]>;
   style_defaults: StyleParams;
   style_descriptions_ru: Record<string, string>;
@@ -561,6 +635,8 @@ export interface DemoStatePatch {
   float_above_line_mm?: number;
   ink_color?: string;
   pen_width_mm?: number;
+  pen_preset?: PenPresetId;
+  ink_opacity?: number;
   project_name?: string;
 }
 

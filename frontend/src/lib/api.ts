@@ -24,6 +24,9 @@ import type {
   OcrTestRequest,
   OcrTestResponse,
   OpenProjectResponse,
+  PackListResponse,
+  PackSummary,
+  PenPresetId,
   ProfileBackup,
   ProfileListResponse,
   ProfilePatchRequest,
@@ -203,6 +206,51 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(backup),
     }),
+  // --- Stage 4.5: StrokePack bases (list / preview / import / delete / personal habits) ---
+  listHandwritingPacks: () => request<PackListResponse>('/api/handwriting/packs'),
+  previewHandwritingPack: (
+    packId: string,
+    opts: { text?: string; slant_deg?: number; hurry?: number; pen_preset?: PenPresetId } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (opts.text) params.set('text', opts.text);
+    if (opts.slant_deg !== undefined) params.set('slant_deg', String(opts.slant_deg));
+    if (opts.hurry !== undefined) params.set('hurry', String(opts.hurry));
+    if (opts.pen_preset) params.set('pen_preset', opts.pen_preset);
+    const qs = params.toString();
+    return request<RenderTextResponse>(
+      `/api/handwriting/packs/${encodeURIComponent(packId)}/preview${qs ? `?${qs}` : ''}`,
+    );
+  },
+  sampleLetterBias: (seed?: number) =>
+    request<Record<string, number>>(
+      `/api/handwriting/packs/sample-bias${seed !== undefined ? `?seed=${seed}` : ''}`,
+    ),
+  importHandwritingPack: (
+    file: File,
+    opts: {
+      name_ru?: string;
+      connected?: boolean;
+      deslant?: boolean;
+      fill_missing?: boolean;
+      donor_pack_id?: string;
+    } = {},
+  ) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (opts.name_ru) form.append('name_ru', opts.name_ru);
+    if (opts.connected !== undefined) form.append('connected', String(opts.connected));
+    if (opts.deslant !== undefined) form.append('deslant', String(opts.deslant));
+    if (opts.fill_missing !== undefined) form.append('fill_missing', String(opts.fill_missing));
+    if (opts.donor_pack_id) form.append('donor_pack_id', opts.donor_pack_id);
+    return request<PackSummary>('/api/handwriting/packs/import', { method: 'POST', body: form });
+  },
+  deleteHandwritingPack: (packId: string) =>
+    request<{ pack_id: string; result: string }>(
+      `/api/handwriting/packs/${encodeURIComponent(packId)}`,
+      { method: 'DELETE' },
+    ),
+
   // --- Stage 4: OCR/HTR & unified page pipeline ---
   getOcrSettings: () => request<OcrSettingsPublic>('/api/ocr/settings'),
   updateOcrSettings: (patch: OcrSettingsUpdate) =>

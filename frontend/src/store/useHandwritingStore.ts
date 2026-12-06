@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import { api, ApiError } from '../lib/api';
-import { INK_PRESETS, type InkPresetMeta } from '../lib/ink';
+import { INK_PRESETS, PEN_PRESETS, resolvePen, type ResolvedPen } from '../lib/ink';
 import type {
   DemoSheetResponse,
   DemoStatePatch,
   HandwritingProfile,
   HandwritingStateResponse,
+  PackSummary,
+  PenPresetId,
   ProfileBackup,
   ProfilePatchRequest,
   ProfileStatus,
@@ -35,12 +37,36 @@ function upsertProfile(list: HandwritingProfile[], profile: HandwritingProfile):
   return next;
 }
 
+const MIX_BY_DONOR_COUNT: Record<number, number[]> = {
+  0: [],
+  1: [0.28],
+  2: [0.28, 0.22],
+  3: [0.28, 0.22, 0.16],
+};
+
+export interface PackDraftPatch {
+  base_pack_id?: string;
+  donor_pack_ids?: string[];
+  hybrid_mix?: number[];
+  personal_letter_bias?: Record<string, number>;
+  pen_preset?: PenPresetId;
+  ink_color?: string;
+  pen_width_mm?: number;
+}
+
 function visualSnapshot(p: HandwritingProfile): string {
   return JSON.stringify({
     name: p.name,
     style: p.style,
     allograph_signature: p.allograph_signature,
     allograph_weights: p.allograph_weights,
+    base_pack_id: p.base_pack_id ?? '',
+    donor_pack_ids: p.donor_pack_ids ?? [],
+    hybrid_mix: p.hybrid_mix ?? [],
+    personal_letter_bias: p.personal_letter_bias ?? {},
+    pen_preset: p.pen_preset ?? 'ballpoint',
+    ink_color: p.ink_color ?? '',
+    pen_width_mm: p.pen_width_mm ?? 0.27,
   });
 }
 
@@ -94,6 +120,18 @@ interface HandwritingStore {
   sheetPreview: DemoSheetResponse | null;
   seedSalt: number;
   pendingArchetype: string | null;
+  packs: PackSummary[];
+  packsLoaded: boolean;
+  importingPack: boolean;
+
+  loadPacks: (force?: boolean) => Promise<void>;
+  importPack: (
+    file: File,
+    opts?: { name_ru?: string; connected?: boolean; deslant?: boolean },
+  ) => Promise<PackSummary | null>;
+  deletePack: (packId: string) => Promise<boolean>;
+  patchPackConfig: (patch: PackDraftPatch) => void;
+  rerollLetterBias: () => Promise<void>;
 
   init: () => Promise<void>;
   refreshState: (ensureProfile?: boolean) => Promise<void>;
@@ -126,7 +164,17 @@ interface HandwritingStore {
 }
 
 export const useHandwritingStore = create<HandwritingStore>((set, get) => {
-  const currentInk = (): InkPresetMeta => INK_PRESETS[useAppStore.getState().settings.ink_preset];
+  const currentPen = (): ResolvedPen => {
+    const { draft, state } = get();
+    const inkPreset = useAppStore.getState().settings.ink_preset;
+    const base = resolvePen(inkPreset, draft?.pen_preset ?? state?.pen_preset ?? 'ballpoint');
+    return {
+      color: draft?.ink_color || base.color,
+      widthMm: draft?.pen_width_mm ?? base.widthMm,
+      opacity: state?.ink_opacity ?? base.opacity,
+      penPreset: base.penPreset,
+    };
+  };
 
   const scheduleSheet = (delay = 200) => {
     if (sheetTimer) clearTimeout(sheetTimer);
@@ -195,6 +243,129 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
     sheetPreview: null,
     seedSalt: 0,
     pendingArchetype: null,
+    packs: [],
+    packsLoaded: false,
+    importingPack: false,
+
+    loadPacks: async (force = false) => {
+      if (get().packsLoaded && !force) return;
+      try {
+        const res = await api.listHandwritingPacks();
+        if (res && Array.isArray(res.packs)) {
+          set({ packs: res.packs, packsLoaded: true });
+        }
+      } catch {
+        // Backend offline or older Stage 3 kernel: keep v1 UI working
+      }
+    },
+
+    importPack: async (file, opts = {}) => {
+      if (get().importingPack) return null;
+      set({ importingPack: true });
+      try {
+        const summary = await api.importHandwritingPack(file, opts);
+        set((s) => ({
+          importingPack: false,
+          packsLoaded: true,
+          packs: [...s.packs.filter((p) => p.info.pack_id !== summary.info.pack_id), summary],
+        }));
+        if (summary.missing_krn.length > 0) {
+          useAppStore
+            .getState()
+            .pushToast(
+              `База «${summary.info.name_ru}» импортирована (${summary.krn_coverage}/${summary.krn_total} КРН); недостающие буквы добраны из донора`,
+              'warning',
+            );
+        } else {
+          useAppStore
+            .getState()
+            .pushToast(`База «${summary.info.name_ru}» готова: все 101 знаков КРН на месте`, 'success');
+        }
+        get().patchPackConfig({ base_pack_id: summary.info.pack_id, donor_pack_ids: [] });
+        return summary;
+      } catch (err) {
+        set({ importingPack: false });
+        useAppStore.getState().pushToast(errorText(err), 'error');
+        return null;
+      }
+    },
+
+    deletePack: async (packId) => {
+      try {
+        await api.deleteHandwritingPack(packId);
+        set((s) => ({ packs: s.packs.filter((p) => p.info.pack_id !== packId) }));
+        const draft = get().draft;
+        if (draft && (draft.base_pack_id === packId || draft.donor_pack_ids?.includes(packId))) {
+          get().patchPackConfig({
+            base_pack_id: draft.base_pack_id === packId ? 'bellota_italic' : draft.base_pack_id,
+            donor_pack_ids: (draft.donor_pack_ids ?? []).filter((id) => id !== packId),
+          });
+        }
+        useAppStore.getState().pushToast('Импортированная база удалена', 'info');
+        return true;
+      } catch (err) {
+        useAppStore.getState().pushToast(errorText(err), 'error');
+        return false;
+      }
+    },
+
+    patchPackConfig: (patch) => {
+      const draft = get().draft;
+      if (!draft || draft.is_locked) return;
+      const next: HandwritingProfile = {
+        ...draft,
+        ...patch,
+        engine_version: 2,
+        has_collision_warning: false,
+      };
+      if (patch.donor_pack_ids) {
+        next.donor_pack_ids = patch.donor_pack_ids.slice(0, 3);
+        if (!patch.hybrid_mix) {
+          next.hybrid_mix = MIX_BY_DONOR_COUNT[next.donor_pack_ids.length] ?? [];
+        }
+      }
+      if (patch.pen_preset) {
+        next.pen_width_mm = PEN_PRESETS[patch.pen_preset].pen_width_mm;
+      }
+      set({ draft: next, dirty: true });
+      if (patch.pen_preset || patch.ink_color || patch.pen_width_mm !== undefined) {
+        set((s) =>
+          s.state
+            ? {
+                state: {
+                  ...s.state,
+                  pen_preset: next.pen_preset ?? s.state.pen_preset,
+                  ink_color: next.ink_color ?? s.state.ink_color,
+                  pen_width_mm: next.pen_width_mm ?? s.state.pen_width_mm,
+                  ink_opacity: PEN_PRESETS[(next.pen_preset ?? 'ballpoint') as PenPresetId]?.ink_opacity ?? s.state.ink_opacity,
+                },
+              }
+            : s,
+        );
+        void api
+          .patchHandwritingState({
+            pen_preset: next.pen_preset ?? 'ballpoint',
+            ink_color: next.ink_color,
+            pen_width_mm: next.pen_width_mm,
+            ink_opacity: PEN_PRESETS[(next.pen_preset ?? 'ballpoint') as PenPresetId]?.ink_opacity,
+          })
+          .catch(() => undefined);
+      }
+      schedulePreview(50);
+      schedulePersist(600);
+    },
+
+    rerollLetterBias: async () => {
+      const draft = get().draft;
+      if (!draft || draft.is_locked) return;
+      try {
+        const bias = await api.sampleLetterBias();
+        get().patchPackConfig({ personal_letter_bias: bias });
+        useAppStore.getState().pushToast('Личные привычки к 16 ключевым буквам обновлены', 'info');
+      } catch (err) {
+        useAppStore.getState().pushToast(errorText(err), 'error');
+      }
+    },
 
     init: async () => {
       if (get().initialized || get().loading) return;
@@ -206,8 +377,11 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
             prevInk = app.settings.ink_preset;
             const ink = INK_PRESETS[prevInk];
             set((s) => ({
-              state: s.state ? { ...s.state, ink_color: ink.color, pen_width_mm: ink.widthMm } : s.state,
+              state: s.state ? { ...s.state, ink_color: ink.color } : s.state,
+              draft: s.draft && !s.draft.is_locked ? { ...s.draft, ink_color: ink.color } : s.draft,
+              dirty: s.draft && !s.draft.is_locked ? true : s.dirty,
             }));
+            if (get().dirty) schedulePersist(650);
             schedulePreview(0);
             scheduleSheet(160);
           }
@@ -219,7 +393,7 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
       }
       set({ loading: true });
       try {
-        await get().refreshState(false);
+        await Promise.all([get().refreshState(false), get().loadPacks()]);
         await get().loadProfiles();
         set({ initialized: true });
         const { state, draft } = get();
@@ -489,6 +663,13 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
             style: structuredClone(current.style),
             allograph_signature: { ...current.allograph_signature },
             allograph_weights: structuredClone(current.allograph_weights),
+            base_pack_id: current.base_pack_id ?? '',
+            donor_pack_ids: [...(current.donor_pack_ids ?? [])],
+            hybrid_mix: [...(current.hybrid_mix ?? [])],
+            personal_letter_bias: { ...(current.personal_letter_bias ?? {}) },
+            pen_preset: current.pen_preset ?? 'ballpoint',
+            ink_color: current.ink_color ?? forked.ink_color,
+            pen_width_mm: current.pen_width_mm ?? forked.pen_width_mm,
           };
           if (mySeq === saveSeq) {
             set((s) => ({
@@ -503,6 +684,13 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
           style: target.style,
           allograph_signature: target.allograph_signature,
           allograph_weights: target.allograph_weights,
+          base_pack_id: target.base_pack_id ?? '',
+          donor_pack_ids: target.donor_pack_ids ?? [],
+          hybrid_mix: target.hybrid_mix ?? [],
+          personal_letter_bias: target.personal_letter_bias ?? {},
+          pen_preset: target.pen_preset ?? 'ballpoint',
+          ink_color: target.ink_color,
+          pen_width_mm: target.pen_width_mm,
         };
         const saved = await api.patchHandwritingProfile(target.id, patch);
         if (mySeq === saveSeq) {
@@ -563,7 +751,7 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
       }
       const seq = ++renderSeq;
       set({ previewLoading: true });
-      const ink = currentInk();
+      const pen = currentPen();
       try {
         const res = await api.renderHandwritingText({
           profile,
@@ -573,8 +761,10 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
           max_width_mm: 168.0,
           line_pitch_mm: Math.max(6.4, profile.style.x_height_mm * 3.1),
           max_lines: 5,
-          ink_color: ink.color,
-          pen_width_mm: ink.widthMm,
+          ink_color: pen.color,
+          pen_width_mm: pen.widthMm,
+          pen_preset: pen.penPreset,
+          ink_opacity: pen.opacity,
         });
         if (seq === renderSeq) set({ livePreview: res, previewLoading: false });
       } catch {
@@ -701,7 +891,7 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
       const seq = ++sheetSeq;
       set({ sheetLoading: true });
       const app = useAppStore.getState();
-      const ink = currentInk();
+      const pen = currentPen();
       try {
         const res = await api.previewDemoSheet(
           {
@@ -709,8 +899,10 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
             page_index: app.activePage,
             include_table: st.include_table,
             float_above_line_mm: st.float_above_line_mm,
-            ink_color: ink.color,
-            pen_width_mm: ink.widthMm,
+            ink_color: pen.color,
+            pen_width_mm: pen.widthMm,
+            pen_preset: pen.penPreset,
+            ink_opacity: pen.opacity,
             seed_salt: get().seedSalt,
           },
           true,
@@ -745,7 +937,7 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
           throw new ApiError('Это не резервная копия почерков InkFlow', 422);
         }
         const res = await api.restoreHandwritingBackup(raw, mode);
-        await get().refreshState(false);
+        await Promise.all([get().refreshState(false), get().loadPacks()]);
         await get().loadProfiles();
         useAppStore
           .getState()

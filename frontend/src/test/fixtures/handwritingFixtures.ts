@@ -2,6 +2,8 @@ import type {
   DemoSheetResponse,
   HandwritingProfile,
   HandwritingStateResponse,
+  PackListResponse,
+  PackSummary,
   RenderTextResponse,
   StyleParams,
 } from '../../lib/types';
@@ -41,6 +43,10 @@ export const BASE_STYLE: StyleParams = {
   size_jitter: 0.06,
   slant_jitter_deg: 2.2,
   cp_jitter: 0.028,
+  hurry: 0.25,
+  size_variability: 0.08,
+  word_taper: 0.10,
+  spacing_variability: 0.25,
 };
 
 export const SIGNATURE_CHARS = [
@@ -72,6 +78,14 @@ export function makeProfile(overrides: Partial<HandwritingProfile> = {}): Handwr
     nearest_distance: null,
     has_collision_warning: false,
     min_uniqueness_distance: 0.55,
+    engine_version: 2,
+    base_pack_id: 'bellota_italic',
+    donor_pack_ids: [],
+    hybrid_mix: [],
+    personal_letter_bias: { а: 0.04, н: -0.03 },
+    pen_preset: 'ballpoint',
+    ink_color: '#1D3C96',
+    pen_width_mm: 0.27,
     ...overrides,
   };
 }
@@ -87,6 +101,10 @@ export function makeHwState(overrides: Partial<HandwritingStateResponse> = {}): 
   bounds.x_height_mm = [1.4, 3.2];
   bounds.roundness = [0, 1];
   bounds.connectivity = [0.1, 0.98];
+  bounds.hurry = [0, 1];
+  bounds.size_variability = [0, 0.16];
+  bounds.word_taper = [0, 0.20];
+  bounds.spacing_variability = [0, 0.60];
 
   return {
     active_profile_id: 'prof-1',
@@ -94,8 +112,16 @@ export function makeHwState(overrides: Partial<HandwritingStateResponse> = {}): 
     demo_enabled: false,
     include_table: true,
     float_above_line_mm: 1.15,
-    ink_color: '#1E3F99',
-    pen_width_mm: 0.34,
+    ink_color: '#1D3C96',
+    pen_width_mm: 0.27,
+    pen_preset: 'ballpoint',
+    ink_opacity: 0.92,
+    pen_presets: {
+      fine: { label_ru: 'Тонкая игла', pen_width_mm: 0.22, ink_opacity: 0.9 },
+      ballpoint: { label_ru: 'Шариковая', pen_width_mm: 0.27, ink_opacity: 0.92 },
+      gel: { label_ru: 'Гелевая', pen_width_mm: 0.38, ink_opacity: 0.94 },
+      fineliner: { label_ru: 'Линер', pen_width_mm: 0.45, ink_opacity: 0.96 },
+    },
     style_bounds: bounds,
     style_defaults: { ...BASE_STYLE },
     style_descriptions_ru: {},
@@ -211,5 +237,58 @@ export function makeSheetResponse(profileId: string, profileName = 'Почерк
       bbox_mm: [31.3, 61, 120, 67.5],
     },
     float_above_line_mm: 1.15,
+  };
+}
+
+
+export function makePackSummary(
+  packId: string,
+  nameRu: string,
+  opts: { builtin?: boolean; connected?: boolean; compat?: string[]; tags?: string[] } = {},
+): PackSummary {
+  const connected = opts.connected ?? true;
+  return {
+    info: {
+      pack_id: packId,
+      name_ru: nameRu,
+      author: 'InkFlow fixtures',
+      source_format: opts.tags?.includes('scan') ? 'scan' : 'ttf',
+      license: 'OFL-1.1',
+      builtin: opts.builtin ?? true,
+      connected,
+      inherent_slant_deg: 10,
+      cap_height: 1.4,
+      ascender_height: 1.7,
+      descender_depth: 0.45,
+      mean_advance: 0.95,
+      coverage: 1,
+      missing_required: [],
+      tags: opts.tags ?? [],
+      description_ru: `Описание базы ${nameRu}`,
+    },
+    krn_coverage: 101,
+    krn_total: 101,
+    missing_krn: [],
+    allographs: 260,
+    max_variants_per_char: 4,
+    size_bytes: 30000,
+    compatible_with: opts.compat ?? [],
+  };
+}
+
+export function makePackList(): PackListResponse {
+  const cursiveIds = ['bellota_italic', 'caveat', 'bad_script', 'propis', 'scan_student', 'my_hand'];
+  const printIds = ['gost_a', 'neucha', 'underdog'];
+  return {
+    packs: [
+      makePackSummary('bellota_italic', 'Bellota Рукопись', { compat: cursiveIds }),
+      makePackSummary('caveat', 'Caveat Быстрый', { compat: cursiveIds }),
+      makePackSummary('scan_student', 'Скан ученика', { tags: ['scan'], compat: cursiveIds }),
+      makePackSummary('gost_a', 'ГОСТ А', { connected: false, compat: printIds }),
+      makePackSummary('my_hand', 'Моя рука', { builtin: false, tags: ['scan'], compat: cursiveIds }),
+    ],
+    family_groups: ['school_cursive', 'formal_cursive', 'casual_print'],
+    pen_presets: makeHwState().pen_presets!,
+    allowed_extensions: ['.ttf', '.otf', '.woff', '.woff2', '.svg', '.jhf'],
   };
 }

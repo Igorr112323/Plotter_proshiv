@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { measureStrokeLengths } from '../lib/geometry';
-import { INK_PRESETS } from '../lib/ink';
+import { resolvePen } from '../lib/ink';
 import { formatMm } from '../lib/units';
 import { cn } from '../lib/utils';
 
@@ -107,7 +107,7 @@ export function PlotterView() {
   }, [analysisPage, activePage, showVectorCallouts, strokes]);
 
   const lengths = useMemo(() => measureStrokeLengths(allStrokes, activePage), [allStrokes, activePage]);
-  const ink = INK_PRESETS[settings.ink_preset];
+  const ink = resolvePen(settings.ink_preset);
 
   return (
     <div className="h-full overflow-y-auto">
@@ -227,7 +227,7 @@ export function PlotterView() {
                   strokeWidth={0.35}
                   strokeDasharray="2 1.5"
                 />
-                <g fill="none" stroke={ink.color} strokeWidth={0.6} strokeLinecap="round" strokeLinejoin="round">
+                <g fill="none" stroke={ink.color} strokeWidth={Math.max(0.25, ink.widthMm)} strokeLinecap="round" strokeLinejoin="round">
                   {allStrokes
                     .filter((s) => s.pageIndex === activePage)
                     .map((s) => (
