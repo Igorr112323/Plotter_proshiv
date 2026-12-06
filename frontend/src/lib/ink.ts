@@ -42,6 +42,7 @@ export const INK_PRESETS: Record<InkPreset, InkPresetMeta> = {
 
 /** Mirrors backend ``pack_models.PEN_PRESETS`` (physical pen tip width + ink opacity). */
 export const PEN_PRESETS: Record<PenPresetId, PenPresetMeta> = {
+  pdf_ballpoint: { label_ru: 'Ручка как в PDF', pen_width_mm: 0.21, ink_opacity: 0.88 },
   fine: { label_ru: 'Тонкая игла', pen_width_mm: 0.22, ink_opacity: 0.90 },
   ballpoint: { label_ru: 'Шариковая', pen_width_mm: 0.27, ink_opacity: 0.92 },
   gel: { label_ru: 'Гелевая', pen_width_mm: 0.38, ink_opacity: 0.94 },

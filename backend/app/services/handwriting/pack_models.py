@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.app.services.handwriting.models import AnchorType, Point2
 
@@ -22,6 +22,7 @@ REQUIRED_KRN_CHARS: str = CYR_UPPER + CYR_LOWER + DIGITS + KRN_PUNCT.replace(" "
 PenPreset = Literal["fine", "ballpoint", "gel", "fineliner"]
 
 PEN_PRESETS: dict[str, dict[str, Any]] = {
+    "pdf_ballpoint": {"label_ru": "Ручка как в PDF", "pen_width_mm": 0.21, "ink_opacity": 0.88},
     "fine": {"label_ru": "Тонкая игла", "pen_width_mm": 0.22, "ink_opacity": 0.90},
     "ballpoint": {"label_ru": "Шариковая", "pen_width_mm": 0.27, "ink_opacity": 0.92},
     "gel": {"label_ru": "Гелевая", "pen_width_mm": 0.38, "ink_opacity": 0.94},
@@ -119,6 +120,7 @@ class PackInfo(BaseModel):
 
     pack_id: str
     name_ru: str
+    pack_category: Literal["cursive", "semi_print", "drafting"] = "semi_print"
     author: str = ""
     source_format: str = "ttf"
     source_url: str = ""
@@ -135,6 +137,19 @@ class PackInfo(BaseModel):
     missing_required: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     description_ru: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def classify_legacy_builtin(cls, value: Any) -> Any:
+        # Old NPZ headers lack categories; do not relabel arbitrary user imports as cursive.
+        if isinstance(value, dict) and "pack_category" not in value:
+            value = dict(value)
+            if value.get("builtin", True):
+                if value.get("pack_id") in {"propis", "scan_student"}:
+                    value["pack_category"] = "cursive"
+                elif value.get("pack_id") in {"gost_a", "gost_b"}:
+                    value["pack_category"] = "drafting"
+        return value
 
 
 class StrokePack(BaseModel):

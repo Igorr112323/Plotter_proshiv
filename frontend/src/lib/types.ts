@@ -406,7 +406,7 @@ export interface HandwritingProfile {
   pen_width_mm?: number;
 }
 
-export type PenPresetId = 'fine' | 'ballpoint' | 'gel' | 'fineliner';
+export type PenPresetId = 'pdf_ballpoint' | 'fine' | 'ballpoint' | 'gel' | 'fineliner';
 
 export interface PenPresetMeta {
   label_ru: string;
@@ -417,6 +417,7 @@ export interface PenPresetMeta {
 export interface PackInfo {
   pack_id: string;
   name_ru: string;
+  pack_category?: 'cursive' | 'semi_print' | 'drafting';
   author: string;
   source_format: string;
   source_url?: string;

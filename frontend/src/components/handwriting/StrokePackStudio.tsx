@@ -17,7 +17,7 @@ import { cn } from '../../lib/utils';
 import type { HandwritingProfile, InkPreset, PackSummary, PenPresetId } from '../../lib/types';
 
 const ACCEPTED_EXTS = ['.ttf', '.otf', '.woff', '.woff2', '.svg', '.jhf'];
-const PRESET_ORDER: PenPresetId[] = ['fine', 'ballpoint', 'gel', 'fineliner'];
+const PRESET_ORDER: PenPresetId[] = ['pdf_ballpoint', 'fine', 'ballpoint', 'gel', 'fineliner'];
 
 function packKindLabel(p: PackSummary): string {
   if (p.info.tags?.includes('scan')) return 'скан руки';

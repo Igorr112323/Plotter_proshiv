@@ -230,6 +230,7 @@ class HandwritingProfile(BaseModel):
     pen_preset: str = "ballpoint"
     ink_color: str = "#1D3C96"
     pen_width_mm: float = Field(default=0.27, gt=0.05, le=1.5)
+    ink_opacity: float = Field(default=0.92, ge=0.3, le=1.0)
 
     # Anti-collision diagnostics (persisted at generation; recomputed on DB queries)
     uniqueness_score: float = Field(default=100.0, ge=0.0, le=100.0)

@@ -31,7 +31,6 @@ from backend.app.core.config import get_settings
 from backend.app.services.handwriting.glyphs import get_glyph_library
 from backend.app.services.handwriting.hybrid import (
     ALL_BASE_POOL,
-    ARCHETYPE_PACK_POOLS,
     BIAS_CHARS,
     packs_compatible,
     sample_donors_for_base,
@@ -397,6 +396,7 @@ _V2_FIELDS = (
     "pen_preset",
     "ink_color",
     "pen_width_mm",
+    "ink_opacity",
 )
 
 
@@ -641,6 +641,7 @@ class ProfileRegistry:
             pen_preset=str(v2.get("pen_preset", "ballpoint")),
             ink_color=str(v2.get("ink_color", "#1D3C96")),
             pen_width_mm=float(v2.get("pen_width_mm", 0.27)),
+            ink_opacity=float(v2.get("ink_opacity", 0.92)),
         )
 
     @staticmethod
@@ -859,17 +860,14 @@ class ProfileRegistry:
 
         # Spread K candidates evenly across the archetype's compatible StrokePack bases
         available = {i.pack_id for i in get_pack_store().list_packs()}
-        pool = [pid for pid in ARCHETYPE_PACK_POOLS.get(arch.key, ALL_BASE_POOL) if pid in available]
+        pool = [pid for pid in ("propis", "scan_student") if pid in available]
         if not pool:
-            pool = [pid for pid in ALL_BASE_POOL if pid in available] or ["balsamiq_italic"]
+            raise RuntimeError("Нет доступных встроенных прописных баз")
         order = list(pool)
         rng.shuffle(order)
         biases = sample_personal_bias_batch(rng, k)
         compat_by_base = {
-            b: (
-                [p for p in ALL_BASE_POOL if p != b and p in available and packs_compatible(b, p)]
-                or [p for p in pool if p != b]
-            )
+            b: ([p for p in pool if p != b and packs_compatible(b, p)] or [p for p in pool if p != b])
             for b in pool
         }
         pack_specs: list[tuple[str, list[str], list[float], dict[str, float]]] = []
@@ -956,9 +954,7 @@ class ProfileRegistry:
                 ink_color=profile.ink_color,
                 pen_width_mm=profile.pen_width_mm,
                 pen_preset=profile.pen_preset,
-                ink_opacity=float(
-                    PEN_PRESETS.get(profile.pen_preset, PEN_PRESETS["ballpoint"])["ink_opacity"]
-                ),
+                ink_opacity=float(profile.ink_opacity),
                 flatten_tolerance_mm=0.10,
             ),
         )
@@ -1040,7 +1036,7 @@ class ProfileRegistry:
         now = datetime.now(UTC)
         name = req.name or f"Почерк №{seq} · {arch.label_ru}"
         best_base, best_donors, best_mix, best_bias = pack_specs[best_idx]
-        preset_id = ("ballpoint", "ballpoint", "gel", "fine")[int(rng.integers(0, 4))]
+        preset_id = "pdf_ballpoint"
         pen_w = float(PEN_PRESETS[preset_id]["pen_width_mm"])
         profile = HandwritingProfile(
             id=uuid.uuid4().hex,
@@ -1062,6 +1058,8 @@ class ProfileRegistry:
             personal_letter_bias=best_bias,
             pen_preset=preset_id,
             pen_width_mm=pen_w,
+            ink_color="#2A469F",
+            ink_opacity=0.88,
             min_uniqueness_distance=req.min_uniqueness_distance,
         )
         profile.sample_preview_svg = self.render_preview_svg(profile)
@@ -1314,6 +1312,8 @@ class ProfileRegistry:
                 )
                 p.pen_preset = preset
                 p.pen_width_mm = round(width, 4)
+                if patch.pen_preset is not None:
+                    p.ink_opacity = float(PEN_PRESETS[preset]["ink_opacity"])
                 changed_visual = True
             if patch.ink_color is not None:
                 p.ink_color = patch.ink_color

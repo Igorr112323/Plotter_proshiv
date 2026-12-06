@@ -455,7 +455,7 @@ def test_packs_rest_list_preview_and_builtin_delete_409(client: TestClient) -> N
     assert resp.status_code == 200
     body = resp.json()
     assert len(body["packs"]) == 12
-    assert set(body["pen_presets"]) == {"fine", "ballpoint", "gel", "fineliner"}
+    assert set(body["pen_presets"]) == {"fine", "ballpoint", "gel", "fineliner", "pdf_ballpoint"}
     assert all(p["krn_coverage"] == 101 for p in body["packs"])
 
     prev = client.get("/api/handwriting/packs/bellota_italic/preview?pen_preset=gel&hurry=0.6")
@@ -521,7 +521,7 @@ def test_packs_rest_import_use_and_delete_falls_back_cleanly(client: TestClient)
 
 
 def test_pen_presets_explicit_overrides_and_profile_inheritance(client: TestClient) -> None:
-    assert set(PEN_PRESETS) == {"fine", "ballpoint", "gel", "fineliner"}
+    assert set(PEN_PRESETS) == {"fine", "ballpoint", "gel", "fineliner", "pdf_ballpoint"}
     prof = _v2_profile("caveat")
     prof.pen_preset = "fineliner"
     prof.pen_width_mm = 0.45
@@ -605,3 +605,29 @@ def test_pyinstaller_spec_and_requirements_bundle_v2_assets() -> None:
     reqs = (ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
     assert "fonttools==4.69.1" in reqs
     assert "brotli==1.2.1" in reqs
+
+
+def test_generated_profiles_use_cursive_packs_and_fixed_pdf_pen(tmp_path: Path) -> None:
+    store = get_pack_store()
+    categories = {info.pack_id: info.pack_category for info in store.list_packs()}
+    assert categories["propis"] == categories["scan_student"] == "cursive"
+    assert categories["gost_a"] == categories["gost_b"] == "drafting"
+    assert categories["bellota_italic"] == "semi_print"
+    registry = ProfileRegistry(tmp_path / "cursive.db")
+    try:
+        for seed in range(20):
+            profile = registry.generate(GenerateProfileRequest(seed=seed, candidates=32)).profile
+            assert categories[profile.base_pack_id] == "cursive"
+            assert all(categories[donor] == "cursive" for donor in profile.donor_pack_ids)
+            assert (profile.pen_preset, profile.pen_width_mm, profile.ink_color, profile.ink_opacity) == (
+                "pdf_ballpoint",
+                0.21,
+                "#2A469F",
+                0.88,
+            )
+            assert registry.commit(profile.id) is not None
+            restored = registry.get(profile.id)
+            assert restored is not None
+            assert restored.ink_opacity == 0.88
+    finally:
+        registry.close()
