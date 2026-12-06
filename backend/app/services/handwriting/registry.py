@@ -713,7 +713,32 @@ class ProfileRegistry:
         with self._lock:
             self._conn.execute(self._UPSERT_SQL, self._profile_params(p))
             self._conn.commit()
-            self._fp_cache = None
+            cache = self._fp_cache
+            if cache is None:
+                return
+            fvs, sigs, habits, ids, names, archs = cache
+            if p.id in ids:
+                # Updates, archival and unlocking can change any indexed field.
+                self._fp_cache = None
+            elif p.status == "committed" or p.is_locked:
+                # A newly committed draft is the common hot path: append the exact
+                # persisted fingerprint instead of decoding every previous row again.
+                fv = (
+                    p.feature_vector
+                    if len(p.feature_vector) == len(FEATURE_KEYS)
+                    else encode_feature_vector(p.style)
+                )
+                self._fp_cache = (
+                    np.concatenate((fvs, np.asarray([fv], dtype=np.float32))),
+                    np.concatenate(
+                        (sigs, _encode_signature(p.allograph_signature, get_glyph_library())[None, :])
+                    ),
+                    np.concatenate((habits, np.asarray([encode_profile_habit(p)], dtype=np.float32))),
+                    [*ids, p.id],
+                    [*names, p.name],
+                    [*archs, p.archetype],
+                )
+            # An unlocked draft is not part of the committed fingerprint cache.
 
     # -- reference fingerprints --------------------------------------------
     def _reference_sets(

@@ -818,3 +818,26 @@ def test_generating_switching_and_partial_pen_edits_preserve_document_ink(client
     assert values() == expected
     assert client.patch("/api/handwriting/state", json={"ink_opacity": 0.81}).status_code == 200
     assert values() == (patch["pen_preset"], patch["ink_color"], patch["pen_width_mm"], 0.81)
+
+
+def test_incremental_fingerprint_cache_matches_database_after_mutations(tmp_path: Path) -> None:
+    reg = ProfileRegistry(tmp_path / "cache.db")
+
+    def check_cache() -> None:
+        cached = reg._reference_sets()
+        reg._fp_cache = None
+        reloaded = reg._reference_sets()
+        for cached_array, reloaded_array in zip(cached[:3], reloaded[:3], strict=True):
+            np.testing.assert_array_equal(cached_array, reloaded_array)
+        assert cached[3:] == reloaded[3:]
+
+    for seed in range(5):
+        p = reg.generate(GenerateProfileRequest(seed=seed, candidates=32)).profile
+        check_cache()  # unlocked drafts are only in recent fingerprints
+        assert reg.commit(p.id) is not None
+        check_cache()
+    assert reg.patch(p.id, ProfilePatchRequest(name="changed")) is not None
+    check_cache()
+    assert reg.delete(p.id) == "archived"
+    check_cache()
+    reg.close()

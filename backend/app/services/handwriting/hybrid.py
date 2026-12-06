@@ -10,6 +10,7 @@ ratio and mean advance before mixing, then ``personal_letter_bias`` shapes indiv
 from __future__ import annotations
 
 import hashlib
+import math
 import threading
 from typing import TYPE_CHECKING
 
@@ -206,20 +207,20 @@ def transform_allograph(
     xx, xy = a.exit
     etx, ety = a.entry_tangent
     xtx, xty = a.exit_tangent
-    et = np.asarray([etx * sx, ety * sy], dtype=np.float64)
-    xt = np.asarray([xtx * sx, xty * sy], dtype=np.float64)
-    et /= max(1e-9, float(np.linalg.norm(et)))
-    xt /= max(1e-9, float(np.linalg.norm(xt)))
+    etx, ety = etx * sx, ety * sy
+    xtx, xty = xtx * sx, xty * sy
+    en = max(1e-9, math.hypot(etx, ety))
+    xn = max(1e-9, math.hypot(xtx, xty))
     return PackAllograph.model_construct(
         id=new_id or a.id,
         advance=round(max(0.04, a.advance * sx), 4),
-        natural_h=round(float(np.clip(a.natural_h * sy, 0.5, 2.5)), 4),
+        natural_h=round(max(0.5, min(2.5, a.natural_h * sy)), 4),
         entry=(round(ex * sx, 4), round(ey * sy, 4)),
         exit=(round(xx * sx, 4), round(xy * sy, 4)),
         entry_type=a.entry_type,
         exit_type=a.exit_type,
-        entry_tangent=(round(float(et[0]), 4), round(float(et[1]), 4)),
-        exit_tangent=(round(float(xt[0]), 4), round(float(xt[1]), 4)),
+        entry_tangent=(round(etx / en, 4), round(ety / en, 4)),
+        exit_tangent=(round(xtx / xn, 4), round(xty / xn, 4)),
         ligature_allowed=a.ligature_allowed,
         strokes=[_scale_pts(s, sx, sy) for s in a.strokes],
         post=[_scale_pts(s, sx, sy) for s in a.post],
