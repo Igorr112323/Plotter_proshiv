@@ -661,8 +661,33 @@ def test_pdf_ink_calibration_and_missing_ink_fallback() -> None:
 
     style = extract_pdf_ink_style(ROOT / "samples" / "filled.pdf")
     assert style.calibrated
-    assert 0.17 <= style.pen_width_mm <= 0.26
+    # The sample has ~0.22 mm black-equivalent red-channel absorption, not the
+    # ~0.238 mm dark-core binary width measured by the old calibration.
+    assert style.pen_width_mm == pytest.approx(0.22, abs=0.01)
     assert style.ink_opacity == 0.88
     red, green, blue = bytes.fromhex(style.ink_color[1:])
     assert blue > green > red
     assert extract_pdf_ink_style(ROOT / "samples" / "blank.pdf") == PdfInkStyle()
+
+
+def test_pdf_ink_width_uses_red_absorption_not_binary_area(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from backend.app.services.handwriting import pdf_ink
+
+    def estimate(edge: tuple[int, int, int]) -> pdf_ink.PdfInkStyle:
+        rgb = np.full((80, 650, 3), 255, dtype=np.uint8)
+        for y in (10, 20, 30, 40, 50):
+            for x in (10, 165, 320, 475):
+                rgb[y - 1 : y + 2, x : x + 145] = edge
+                rgb[y, x : x + 145] = (40, 66, 156)
+        monkeypatch.setattr(
+            pdf_ink, "render_page_rgb", lambda *_args: SimpleNamespace(rgb=rgb, px_per_mm=10.0)
+        )
+        return pdf_ink.extract_pdf_ink_style("unused.pdf")
+
+    darker = estimate((100, 120, 210))
+    lighter = estimate((195, 210, 250))
+    assert darker.calibrated and lighter.calibrated
+    assert darker.ink_color == lighter.ink_color
+    assert darker.pen_width_mm > lighter.pen_width_mm + 0.02

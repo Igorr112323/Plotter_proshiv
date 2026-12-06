@@ -24,8 +24,9 @@ def extract_pdf_ink_style(pdf_path: str | Path, *, page_index: int = 0, dpi: int
     """Estimate pen ink from blue components; return safe defaults if evidence is insufficient.
 
     Large coloured diagram regions are excluded by connected-component size.  The median of
-    interior skeleton pixels estimates stroke-centre colour; a dark-core area / skeleton
-    length estimates width.  This is an estimate, not a guarantee for coloured scans.
+    interior skeleton pixels estimates stroke-centre colour. Red-channel absorption
+    summed over the ink mask divided by skeleton length gives black-equivalent width.
+    This is an estimate, not a guarantee for coloured scans.
     """
     fallback = PdfInkStyle()
     try:
@@ -63,9 +64,11 @@ def extract_pdf_ink_style(pdf_path: str | Path, *, page_index: int = 0, dpi: int
     if len(center) < 100:
         return fallback
     color = np.median(center, axis=0).astype(int)
-    # Count only the dark core (edges are affected by scan antialiasing and paper colour).
-    red_cutoff = float(color[0]) + 0.28 * (255.0 - float(color[0]))
-    width_mm = float(np.count_nonzero(mask & (red < red_cutoff))) / length / scale
+    # Red-channel ink mass in black-equivalent pixel units, not binary area.
+    # Keep the same connected-component mask used to construct the skeleton so
+    # nearby black print or coloured graphics do not inflate the estimate.
+    ink_mass = float(np.sum((255.0 - red[mask]) / 255.0, dtype=np.float64))
+    width_mm = ink_mass / length / scale
     # Broad blue graphics on a blank form are not pen strokes.
     if not np.isfinite(width_mm) or width_mm <= 0 or width_mm > 0.55:
         return fallback

@@ -48,9 +48,9 @@ def draw_pen(
     *,
     px_per_mm: float,
     box_mm: tuple[float, float, float, float],
-    ink_color: str = "#1D3C96",
-    width_mm: float = 0.27,
-    opacity: float = 0.92,
+    ink_color: str = "#2A469F",
+    width_mm: float = 0.21,
+    opacity: float = 0.88,
 ) -> None:
     """Anti-aliased physical pen rendering honoring tip width (mm) and ink opacity."""
     from backend.app.services.handwriting.raster_ink import draw_physical_ink
@@ -74,9 +74,9 @@ def blank_with_pen(
     px_mm: float,
     strokes: list[list[tuple[float, float]]],
     *,
-    ink_color: str = "#1D3C96",
-    width_mm: float = 0.27,
-    opacity: float = 0.92,
+    ink_color: str = "#2A469F",
+    width_mm: float = 0.21,
+    opacity: float = 0.88,
 ) -> np.ndarray:
     img = _crop_rgb(blank_rgb, box_mm, blank_s, px_mm)
     draw_pen(
@@ -166,13 +166,7 @@ def audit_5_profiles(reg) -> dict:
 
     synth = get_synthesizer()
     store = get_pack_store()
-    pen_choices = [
-        ("ballpoint", "#1D3C96"),
-        ("gel", "#14296B"),
-        ("fine", "#1D3C96"),
-        ("fineliner", "#1A1A1C"),
-        ("ballpoint", "#3B2885"),
-    ]
+    pen_choices = [("pdf_ballpoint", "#2A469F")] * 5
     archetypes = ["school", "compact", "angular", "wide_sweeping", "fast_note"]
     margin, w = 28, 1760
     canvas = np.full((2350, w, 3), 242, np.uint8)
@@ -425,12 +419,12 @@ def audit_vs_original(
     orig_crop = _crop_rgb(aligned_rgb, full_box, aligned_s, 8.0)
     full_orig = cv2.resize(orig_crop, (sheet_w, sheet_h), interpolation=cv2.INTER_AREA)
     full_v1 = cv2.resize(
-        blank_with_pen(blank_rgb, blank_s, full_box, 8.0, st_v1, width_mm=0.27),
+        blank_with_pen(blank_rgb, blank_s, full_box, 8.0, st_v1, width_mm=0.21),
         (sheet_w, sheet_h),
         interpolation=cv2.INTER_AREA,
     )
     full_v2 = cv2.resize(
-        blank_with_pen(blank_rgb, blank_s, full_box, 8.0, st_v2, width_mm=0.27),
+        blank_with_pen(blank_rgb, blank_s, full_box, 8.0, st_v2, width_mm=0.21),
         (sheet_w, sheet_h),
         interpolation=cv2.INTER_AREA,
     )
@@ -442,8 +436,8 @@ def audit_vs_original(
     rows: list[tuple[str, list[np.ndarray]]] = []
     for caption, box in zoom_boxes:
         zo = _crop_rgb(aligned_rgb, box, aligned_s, z_px)
-        z1 = blank_with_pen(blank_rgb, blank_s, box, z_px, st_v1, width_mm=0.27)
-        z2 = blank_with_pen(blank_rgb, blank_s, box, z_px, st_v2, width_mm=0.27)
+        z1 = blank_with_pen(blank_rgb, blank_s, box, z_px, st_v1, width_mm=0.21)
+        z2 = blank_with_pen(blank_rgb, blank_s, box, z_px, st_v2, width_mm=0.21)
         resized = [
             cv2.resize(im, (col_w, round(im.shape[0] * col_w / im.shape[1])), interpolation=cv2.INTER_AREA)
             for im in (zo, z1, z2)
@@ -518,8 +512,8 @@ def audit_full_page(
             base_pack_id="bellota_italic",
             donor_pack_ids=["caveat", "bad_script"],
             hybrid_mix=[0.24, 0.16],
-            pen_preset="ballpoint",
-            ink_color="#1D3C96",
+            pen_preset="pdf_ballpoint",
+            ink_color="#2A469F",
             style=StyleParams(
                 x_height_mm=2.05,
                 slant_deg=14.0,
@@ -556,7 +550,7 @@ def audit_full_page(
         strokes,
         ink_color=p.ink_color,
         width_mm=p.pen_width_mm,
-        opacity=0.92,
+        opacity=0.88,
     )
     full_s = cv2.resize(full, (sheet_w, sheet_h), interpolation=cv2.INTER_AREA)
 
@@ -589,7 +583,7 @@ def audit_full_page(
             strokes,
             ink_color=p.ink_color,
             width_mm=p.pen_width_mm,
-            opacity=0.92,
+            opacity=0.88,
         )
         zi = cv2.resize(
             zi, (right_w, round(zi.shape[0] * right_w / zi.shape[1])), interpolation=cv2.INTER_AREA
