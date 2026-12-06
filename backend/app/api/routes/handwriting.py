@@ -9,6 +9,14 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from backend.app.core.config import content_disposition
+from backend.app.core.settings_store import get_settings_store
+from backend.app.models.common import AppSettingsUpdate
+from backend.app.services.baseline_gravity.config import (
+    BaselineGravityConfig,
+    BaselineGravityUpdate,
+    legacy_float_view,
+)
+from backend.app.services.baseline_gravity.store import get_pipeline_store
 from backend.app.services.handwriting.models import (
     SIGNATURE_CHARS,
     STYLE_BOUNDS,
@@ -49,7 +57,10 @@ class HandwritingStateResponse(BaseModel):
     active_profile_id: str | None
     active_profile: HandwritingProfile | None
     demo_enabled: bool
+    use_pipeline: bool
+    has_pipeline_page: bool
     include_table: bool
+    gravity: BaselineGravityConfig
     float_above_line_mm: float
     ink_color: str
     pen_width_mm: float
@@ -62,8 +73,12 @@ class HandwritingStateResponse(BaseModel):
 
 
 class DemoStatePatch(BaseModel):
+    model_config = {"extra": "forbid"}
+
     demo_enabled: bool | None = None
+    use_pipeline: bool | None = None
     include_table: bool | None = None
+    gravity: BaselineGravityUpdate | None = None
     float_above_line_mm: float | None = Field(default=None, ge=-0.5, le=2.5)
     ink_color: str | None = None
     pen_width_mm: float | None = Field(default=None, gt=0.05, le=1.5)
@@ -74,6 +89,7 @@ class DemoStatePatch(BaseModel):
 async def get_state(ensure_profile: Annotated[bool, Query()] = False) -> HandwritingStateResponse:
     reg = get_profile_registry()
     session = get_handwriting_session()
+    gravity = get_settings_store().get().gravity
     active = (
         ensure_active_profile()
         if ensure_profile
@@ -89,8 +105,11 @@ async def get_state(ensure_profile: Annotated[bool, Query()] = False) -> Handwri
         active_profile_id=active.id if active else None,
         active_profile=active,
         demo_enabled=session.demo_enabled,
+        use_pipeline=session.use_pipeline,
+        has_pipeline_page=get_pipeline_store().get_page(0) is not None,
         include_table=session.include_table,
-        float_above_line_mm=session.float_above_line_mm,
+        gravity=gravity,
+        float_above_line_mm=legacy_float_view(gravity),
         ink_color=session.ink_color,
         pen_width_mm=session.pen_width_mm,
         style_bounds=STYLE_BOUNDS,
@@ -108,11 +127,21 @@ async def patch_state(patch: DemoStatePatch) -> HandwritingStateResponse:
     if patch.demo_enabled is not None:
         session.demo_enabled = patch.demo_enabled
         if patch.demo_enabled:
+            session.use_pipeline = False
             ensure_active_profile()
+    if patch.use_pipeline is not None:
+        session.use_pipeline = patch.use_pipeline
     if patch.include_table is not None:
         session.include_table = patch.include_table
-    if patch.float_above_line_mm is not None:
-        session.float_above_line_mm = patch.float_above_line_mm
+    if patch.gravity is not None or patch.float_above_line_mm is not None:
+        legacy_offset = min(2.0, patch.float_above_line_mm) if patch.float_above_line_mm is not None else None
+        get_settings_store().update(
+            AppSettingsUpdate(
+                gravity=patch.gravity,
+                baseline_offset_mm=legacy_offset,
+                snap_to_baseline=True if legacy_offset is not None else None,
+            )
+        )
     if patch.ink_color is not None:
         session.ink_color = patch.ink_color
     if patch.pen_width_mm is not None:
@@ -241,9 +270,19 @@ async def preview_demo_sheet(
     session = get_handwriting_session()
     if activate:
         session.demo_enabled = True
+        session.use_pipeline = False
         session.active_profile_id = profile.id
         session.include_table = req.include_table
-        session.float_above_line_mm = req.float_above_line_mm
+        if req.gravity is not None:
+            try:
+                cfg = BaselineGravityConfig.model_validate(req.gravity)
+            except ValidationError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            get_settings_store().update(AppSettingsUpdate(gravity=BaselineGravityUpdate(**cfg.model_dump())))
+        elif req.float_above_line_mm is not None:
+            get_settings_store().update(
+                AppSettingsUpdate(baseline_offset_mm=min(2.0, req.float_above_line_mm), snap_to_baseline=True)
+            )
         session.ink_color = req.ink_color
         session.pen_width_mm = req.pen_width_mm
         session.seed_salt = req.seed_salt

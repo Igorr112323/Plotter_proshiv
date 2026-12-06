@@ -584,10 +584,12 @@ def test_krn_demo_sheet_export_svg_and_project_roundtrip(client: TestClient) -> 
     # 11 main ruled lines + filled rows in both columns of «Регулировки»
     assert demo["metrics"]["line_count"] >= 20
     assert demo["metrics"]["pen_down_mm"] > 3000.0
-    # First line starts right after printed «Назначение» and floats 1.15 mm above «___»
+    # Stage 4 unified Baseline Gravity: +0.15 mm above «___» (± half of 0.12 mm row jitter),
+    # replacing the Stage 3 demo defect of +1.15 mm
     first = demo["lines"][0]
     assert first["x0_mm"] > 50.0
-    assert first["baseline_y_mm"] == pytest.approx(31.11 - 1.15, abs=0.35)
+    assert demo["gravity"]["baseline_offset_mm"] == 0.15
+    assert first["baseline_y_mm"] == pytest.approx(31.11 - 0.15, abs=0.12)
     # Table lines stay inside the adjustment table (y > 225 mm)
     table_lines = [ln for ln in demo["lines"] if ln["baseline_y_mm"] > 225.0]
     assert len(table_lines) >= 9

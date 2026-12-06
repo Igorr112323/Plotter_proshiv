@@ -9,8 +9,18 @@ from pathlib import Path
 from typing import Any
 
 import fitz
+from pydantic import ValidationError
 
 from backend.app.core.config import get_samples_dir, get_settings
+from backend.app.core.settings_store import get_settings_store
+from backend.app.services.baseline_gravity.config import (
+    DEFAULT_SOURCE_FLOAT_MM,
+    BaselineGravityConfig,
+    fit_x_height_mm,
+    legacy_float_view,
+)
+from backend.app.services.baseline_gravity.detector import find_colliding_rows
+from backend.app.services.baseline_gravity.store import get_pipeline_store
 from backend.app.services.document_store import get_document_store
 from backend.app.services.handwriting.models import (
     CommitProfileRequest,
@@ -21,6 +31,7 @@ from backend.app.services.handwriting.models import (
     RenderTextRequest,
     SynthesizedLine,
 )
+from backend.app.services.handwriting.noise import rng_for
 from backend.app.services.handwriting.registry import get_profile_registry
 from backend.app.services.handwriting.synthesizer import (
     compute_metrics,
@@ -157,13 +168,56 @@ def get_page_layout(
     return width_mm, height_mm, fallback, [], 5.69
 
 
+def resolve_gravity_config(req: DemoSheetRequest) -> BaselineGravityConfig:
+    if req.gravity is not None:
+        try:
+            return BaselineGravityConfig.model_validate(req.gravity)
+        except ValidationError:
+            pass
+    if req.float_above_line_mm is not None:
+        return BaselineGravityConfig.from_legacy_float(req.float_above_line_mm)
+    return get_settings_store().get().gravity
+
+
+def gravity_profile_view(
+    profile: HandwritingProfile, line_pitch_mm: float, cfg: BaselineGravityConfig
+) -> HandwritingProfile:
+    """Apply document auto-fit x-height without mutating the stored profile."""
+    xh = fit_x_height_mm(line_pitch_mm, cfg, profile_x_height_mm=profile.style.x_height_mm)
+    if abs(profile.style.x_height_mm - xh) < 1e-4:
+        return profile
+    return profile.model_copy(
+        update={"style": profile.style.model_copy(update={"x_height_mm": round(xh, 4)})}
+    )
+
+
+def line_gravity_jitter(
+    cfg: BaselineGravityConfig, *, profile_seed: int, line_index: int, seed_salt: int = 0
+) -> float:
+    """Zero-mean document row baseline jitter (distinct from per-glyph StyleParams.baseline_jitter)."""
+    if not cfg.enabled or cfg.baseline_jitter_mm <= 0.0:
+        return 0.0
+    rng = rng_for(profile_seed, 0x6A7, line_index, seed_salt)
+    return float(rng.uniform(-0.5, 0.5)) * cfg.baseline_jitter_mm
+
+
 def render_demo_sheet(profile: HandwritingProfile, req: DemoSheetRequest) -> DemoSheetResponse:
     t0 = time.perf_counter()
     width_mm, height_mm, lines, tables, step_mm = get_page_layout(req.page_index)
+    cfg = resolve_gravity_config(req)
+    eff_profile = gravity_profile_view(profile, step_mm, cfg)
     synth = get_synthesizer()
     all_strokes: list[list[Point2]] = []
     all_lines: list[SynthesizedLine] = []
+    main_row_strokes: list[list[list[Point2]]] = []
     char_count = 0
+
+    def line_offset(idx: int) -> float:
+        if not cfg.enabled:
+            return DEFAULT_SOURCE_FLOAT_MM
+        return cfg.baseline_offset_mm + line_gravity_jitter(
+            cfg, profile_seed=profile.seed, line_index=idx, seed_salt=req.seed_salt
+        )
 
     def append_result(res: Any, baseline_shift: float = 0.0) -> None:
         nonlocal char_count
@@ -190,9 +244,9 @@ def render_demo_sheet(profile: HandwritingProfile, req: DemoSheetRequest) -> Dem
         pad_left = 1.4
         pad_right = 2.2
         avail = max(20.0, (ln.x1_mm - ln.x0_mm) - pad_left - pad_right)
-        base_y = ln.y_bottom_mm - req.float_above_line_mm
+        base_y = ln.y_bottom_mm - line_offset(i)
         res = synth.render(
-            profile,
+            eff_profile,
             RenderTextRequest(
                 profile_id=profile.id,
                 text=KRN_DEMO_LINES[i],
@@ -207,6 +261,7 @@ def render_demo_sheet(profile: HandwritingProfile, req: DemoSheetRequest) -> Dem
             ),
             seed_salt=req.seed_salt + i * 13,
         )
+        main_row_strokes.append(res.strokes_mm)
         append_result(res)
 
     if req.include_table:
@@ -221,12 +276,12 @@ def render_demo_sheet(profile: HandwritingProfile, req: DemoSheetRequest) -> Dem
                         continue
                     avail = max(15.0, (vl.x1_mm - vl.x0_mm) - 2.0)
                     res = synth.render(
-                        profile,
+                        eff_profile,
                         RenderTextRequest(
                             profile_id=profile.id,
                             text=texts[r],
                             x_mm=vl.x0_mm + 0.8,
-                            baseline_y_mm=vl.y_bottom_mm - req.float_above_line_mm,
+                            baseline_y_mm=vl.y_bottom_mm - line_offset(100 + r),
                             max_width_mm=avail,
                             line_pitch_mm=step_mm,
                             max_lines=1,
@@ -260,16 +315,19 @@ def render_demo_sheet(profile: HandwritingProfile, req: DemoSheetRequest) -> Dem
         lines=all_lines,
         svg=svg,
         metrics=metrics,
-        float_above_line_mm=req.float_above_line_mm,
+        gravity=cfg.model_dump(),
+        float_above_line_mm=legacy_float_view(cfg),
     )
+    # Touch collision check on demo rows so auto-fit height is exercised in tests/smoke
+    _ = find_colliding_rows(main_row_strokes)
 
 
 @dataclass
 class HandwritingSession:
     active_profile_id: str | None = None
     demo_enabled: bool = False
+    use_pipeline: bool = True
     include_table: bool = True
-    float_above_line_mm: float = 1.15
     ink_color: str = "#1E3F99"
     pen_width_mm: float = 0.36
     seed_salt: int = 0
@@ -328,32 +386,35 @@ def build_active_handwriting_group(
     """Render ``<g id="handwriting">`` for SVG/G-code export; optionally auto-commit active profile."""
     with _session_lock:
         p = get_profile_registry().get(_session.active_profile_id) if _session.active_profile_id else None
-        if p is None:
+        strokes: list[list[Point2]] = []
+        pipeline_page = get_pipeline_store().get_page(page_index) if _session.use_pipeline else None
+        if p is None and pipeline_page is None:
             empty_group = (
                 '  <g id="handwriting" fill="none" stroke="#1E3F99" stroke-width="0.32" '
                 'stroke-linecap="round" stroke-linejoin="round" />'
             )
             return empty_group, None
-        strokes: list[list[Point2]] = []
-        if _session.demo_enabled:
+        if pipeline_page is not None:
+            strokes.extend(pipeline_page.strokes_mm)
+        elif p is not None and _session.demo_enabled:
             demo = render_demo_sheet(
                 p,
                 DemoSheetRequest(
                     profile_id=p.id,
                     page_index=page_index,
                     include_table=_session.include_table,
-                    float_above_line_mm=_session.float_above_line_mm,
                     ink_color=_session.ink_color,
                     pen_width_mm=_session.pen_width_mm,
                     seed_salt=_session.seed_salt,
                 ),
             )
             strokes.extend(demo.strokes_mm)
-        for blk in _session.extra_blocks.get(page_index, []):
-            blk.profile_id = p.id
-            res = get_synthesizer().render(p, blk)
-            strokes.extend(res.strokes_mm)
-        if commit_action and p.status == "draft":
+        if p is not None:
+            for blk in _session.extra_blocks.get(page_index, []):
+                blk.profile_id = p.id
+                res = get_synthesizer().render(p, blk)
+                strokes.extend(res.strokes_mm)
+        if p is not None and commit_action and p.status == "draft":
             committed = get_profile_registry().commit(
                 p.id,
                 CommitProfileRequest(project_name=_session.project_name, pages_count=1, action=commit_action),

@@ -336,8 +336,14 @@ class DemoSheetRequest(BaseModel):
     profile: HandwritingProfile | None = None
     page_index: int = 0
     include_table: bool = True
-    float_above_line_mm: float = Field(
-        default=1.15, ge=-0.5, le=2.5, description="Подъём x-baseline над печатной линейкой «___», мм"
+    gravity: dict[str, Any] | None = Field(
+        default=None, description="Явный BaselineGravityConfig (иначе берётся из AppSettings.gravity)"
+    )
+    float_above_line_mm: float | None = Field(
+        default=None,
+        ge=-0.5,
+        le=2.5,
+        description="Устаревший алиас Stage 3 -> gravity.baseline_offset_mm",
     )
     ink_color: str = "#1E3F99"
     pen_width_mm: float = Field(default=0.36, gt=0.05, le=1.5)
@@ -354,6 +360,7 @@ class DemoSheetResponse(BaseModel):
     lines: list[SynthesizedLine]
     svg: str
     metrics: StrokeMetrics
+    gravity: dict[str, Any] = Field(default_factory=dict)
     float_above_line_mm: float
 
 

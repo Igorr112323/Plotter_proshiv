@@ -34,6 +34,8 @@ class PrintedSpan:
     bbox_mm: tuple[float, float, float, float]
     bold: bool
     size_pt: float
+    baseline_y_mm: float | None = None
+    font: str = ""
 
 
 def render_page_rgb(pdf_path: Path, page_index: int, dpi: int) -> PageRender:
@@ -78,6 +80,8 @@ def extract_printed_spans(page: fitz.Page) -> list[PrintedSpan]:
                         bbox_mm=(x0, y0, x1, y1),
                         bold="Bold" in (span.get("font") or "") or bool(span.get("flags", 0) & 16),
                         size_pt=float(span.get("size", 0.0)),
+                        baseline_y_mm=(pt_to_mm(float(span["origin"][1])) if span.get("origin") else None),
+                        font=str(span.get("font") or ""),
                     )
                 )
     return spans

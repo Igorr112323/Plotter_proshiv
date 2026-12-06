@@ -15,7 +15,12 @@ from pydantic import BaseModel, ValidationError
 from backend import __version__
 from backend.app.core.config import content_disposition
 from backend.app.core.settings_store import get_settings_store
-from backend.app.models.common import CurrentDocuments, ProjectManifest
+from backend.app.models.common import LEGACY_GRAVITY_FIELDS, CurrentDocuments, ProjectManifest
+from backend.app.services.baseline_gravity.config import (
+    BaselineGravityConfig,
+    legacy_float_view,
+)
+from backend.app.services.baseline_gravity.store import get_pipeline_store
 from backend.app.services.document_store import get_document_store
 from backend.app.services.handwriting.models import (
     CommitProfileRequest,
@@ -37,6 +42,8 @@ class OpenProjectResponse(BaseModel):
     documents: CurrentDocuments
     active_profile_id: str | None = None
     demo_enabled: bool = False
+    use_pipeline: bool = False
+    pipeline_pages: list[int] = []
 
 
 @router.get("/download")
@@ -68,25 +75,32 @@ async def download_project(name: Annotated[str, Query(max_length=120)] = "Без
             CommitProfileRequest(project_name=clean_name, pages_count=1, action="save"),
         )
     hw_payload = {
-        "version": 1,
+        "version": 2,
         "active_profile_id": active.id if active else None,
         "profile": json.loads(active.model_dump_json()) if active else None,
         "demo_enabled": session.demo_enabled,
+        "use_pipeline": session.use_pipeline,
         "include_table": session.include_table,
-        "float_above_line_mm": session.float_above_line_mm,
+        "float_above_line_mm": legacy_float_view(settings.gravity),
         "ink_color": session.ink_color,
         "pen_width_mm": session.pen_width_mm,
         "seed_salt": session.seed_salt,
     }
-    blocks_payload = [
+    extra_blocks = [
         {"page_index": page_idx, "request": json.loads(req.model_dump_json())}
         for page_idx, reqs in session.extra_blocks.items()
         for req in reqs
     ]
+    blocks_payload = {
+        "version": 2,
+        "extra_blocks": extra_blocks,
+        "pipeline_pages": get_pipeline_store().export_payload(),
+    }
+    manifest_dict = manifest.model_dump(mode="json", exclude={"settings": set(LEGACY_GRAVITY_FIELDS)})
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("manifest.json", manifest.model_dump_json(indent=2))
+        archive.writestr("manifest.json", json.dumps(manifest_dict, ensure_ascii=False, indent=2))
         archive.writestr("handwriting.json", json.dumps(hw_payload, ensure_ascii=False, indent=2))
         archive.writestr("blocks.json", json.dumps(blocks_payload, ensure_ascii=False, indent=2) + "\n")
         for role, doc in (("blank", current.blank), ("filled", current.filled)):
@@ -115,7 +129,11 @@ async def open_project(file: Annotated[UploadFile, File()]) -> OpenProjectRespon
             names = set(archive.namelist())
             if "manifest.json" not in names:
                 raise HTTPException(status_code=422, detail="В архиве отсутствует manifest.json")
-            manifest = ProjectManifest.model_validate_json(archive.read("manifest.json"))
+            manifest_raw = json.loads(archive.read("manifest.json"))
+            manifest = ProjectManifest.model_validate(manifest_raw)
+            settings_had_gravity = isinstance(manifest_raw.get("settings"), dict) and (
+                "gravity" in manifest_raw["settings"]
+            )
             hw_data = json.loads(archive.read("handwriting.json")) if "handwriting.json" in names else None
             blocks_data = json.loads(archive.read("blocks.json")) if "blocks.json" in names else []
             restored_profile = (
@@ -123,11 +141,32 @@ async def open_project(file: Annotated[UploadFile, File()]) -> OpenProjectRespon
                 if isinstance(hw_data, dict) and hw_data.get("profile")
                 else None
             )
-            restored_blocks = (
-                [(int(b["page_index"]), RenderTextRequest.model_validate(b["request"])) for b in blocks_data]
-                if isinstance(blocks_data, list)
-                else []
-            )
+            if isinstance(blocks_data, list):
+                extra_raw = blocks_data
+                pipeline_raw: list[dict] = []
+            elif isinstance(blocks_data, dict):
+                extra_raw = blocks_data.get("extra_blocks", [])
+                pipeline_raw = blocks_data.get("pipeline_pages", [])
+            else:
+                extra_raw, pipeline_raw = [], []
+            restored_blocks = [
+                (int(b["page_index"]), RenderTextRequest.model_validate(b["request"])) for b in extra_raw
+            ]
+            if not settings_had_gravity and isinstance(hw_data, dict) and "float_above_line_mm" in hw_data:
+                legacy_val = hw_data.get("float_above_line_mm")
+                migrated = BaselineGravityConfig.from_legacy_float(
+                    float(legacy_val) if legacy_val is not None else None
+                )
+                # Preserve explicit offset/auto-fit from manifest while migrating demo float
+                merged_g = manifest.settings.gravity.model_dump()
+                merged_g["baseline_offset_mm"] = migrated.baseline_offset_mm
+                manifest = manifest.model_copy(
+                    update={
+                        "settings": manifest.settings.model_copy(
+                            update={"gravity": BaselineGravityConfig.model_validate(merged_g)}
+                        )
+                    }
+                )
             # Guard against zip-slip: we never extract paths directly, only known member names.
             get_settings_store().save(manifest.settings)
             store = get_document_store()
@@ -151,6 +190,9 @@ async def open_project(file: Annotated[UploadFile, File()]) -> OpenProjectRespon
         raise HTTPException(status_code=422, detail="Архив проекта повреждён") from exc
 
     reset_handwriting_session()
+    pipeline_store = get_pipeline_store()
+    pipeline_store.clear()
+    restored_page_count = pipeline_store.import_payload(pipeline_raw) if pipeline_raw else 0
     session = get_handwriting_session()
     session.project_name = manifest.name
     if restored_profile is not None:
@@ -158,10 +200,13 @@ async def open_project(file: Annotated[UploadFile, File()]) -> OpenProjectRespon
         session.active_profile_id = restored_profile.id
         session.demo_enabled = bool(hw_data.get("demo_enabled", False))
         session.include_table = bool(hw_data.get("include_table", True))
-        session.float_above_line_mm = float(hw_data.get("float_above_line_mm", 1.15))
         session.ink_color = str(hw_data.get("ink_color", "#1E3F99"))
         session.pen_width_mm = float(hw_data.get("pen_width_mm", 0.36))
         session.seed_salt = int(hw_data.get("seed_salt", 0))
+    if isinstance(hw_data, dict) and "use_pipeline" in hw_data:
+        session.use_pipeline = bool(hw_data["use_pipeline"])
+    else:
+        session.use_pipeline = restored_page_count > 0
     for page_idx, req in restored_blocks:
         session.extra_blocks.setdefault(page_idx, []).append(req)
 
@@ -170,4 +215,6 @@ async def open_project(file: Annotated[UploadFile, File()]) -> OpenProjectRespon
         documents=get_document_store().get_current(),
         active_profile_id=session.active_profile_id,
         demo_enabled=session.demo_enabled,
+        use_pipeline=session.use_pipeline,
+        pipeline_pages=pipeline_store.list_pages(),
     )

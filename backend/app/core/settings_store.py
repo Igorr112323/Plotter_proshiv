@@ -42,11 +42,7 @@ class SettingsStore:
 
     def update(self, patch: AppSettingsUpdate) -> AppSettings:
         with self._lock:
-            current = self.get()
-            data = current.model_dump()
-            for key, value in patch.model_dump(exclude_none=True).items():
-                data[key] = value
-            updated = AppSettings.model_validate(data)
+            updated = patch.merge_into(self.get())
             self.save(updated)
             return updated.model_copy(deep=True)
 
@@ -55,7 +51,7 @@ class SettingsStore:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             tmp_path = self._path.with_suffix(".tmp")
             tmp_path.write_text(
-                json.dumps(settings.model_dump(mode="json"), ensure_ascii=False, indent=2),
+                json.dumps(settings.canonical_dump(), ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
             os.replace(tmp_path, self._path)
