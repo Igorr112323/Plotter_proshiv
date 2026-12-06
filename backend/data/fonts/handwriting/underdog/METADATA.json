@@ -1,0 +1,13 @@
+{
+  "pack_id": "underdog",
+  "name_ru": "Underdog",
+  "font_file": "Underdog-Regular.ttf",
+  "source_url": "https://github.com/google/fonts/tree/main/ofl/underdog",
+  "upstream_file": "Underdog-Regular.ttf",
+  "upstream_sha256": "33f9aee5b2aaeb85e1f433fb21916d0c6dbae74e23b94d978b8131bdbddc40c6",
+  "vendored_sha256": "c3e6e1e6d86ca621b8358ce9b7ad23db6bd319b9931e5741ca9fc411241f2d15",
+  "axes": {},
+  "license": "SIL Open Font License 1.1",
+  "license_file": "OFL.txt",
+  "codepoints": 156
+}

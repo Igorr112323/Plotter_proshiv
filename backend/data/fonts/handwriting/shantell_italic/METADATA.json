@@ -1,0 +1,18 @@
+{
+  "pack_id": "shantell_italic",
+  "name_ru": "Shantell Sans Italic",
+  "font_file": "ShantellSans-Italic.ttf",
+  "source_url": "https://github.com/google/fonts/tree/main/ofl/shantellsans",
+  "upstream_file": "ShantellSans-Italic[BNCE,INFM,SPAC,wght].ttf",
+  "upstream_sha256": "269eb72414b3e7eb66fe5159ce507a61266485c41dbcbc1b44a25fadeb4a2c71",
+  "vendored_sha256": "4c91433c7bd17992c0c9727b6b5848c8c04085505de1bd4f883b7a8430a89ac0",
+  "axes": {
+    "wght": 400.0,
+    "INFM": 0.0,
+    "BNCE": 0.0,
+    "SPAC": 0.0
+  },
+  "license": "SIL Open Font License 1.1",
+  "license_file": "OFL.txt",
+  "codepoints": 156
+}

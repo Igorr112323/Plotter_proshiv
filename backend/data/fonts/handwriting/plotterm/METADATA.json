@@ -1,0 +1,32 @@
+[
+  {
+    "pack_id": "propis",
+    "name_ru": "Пропись (связная)",
+    "json_file": "propis.json",
+    "source_url": "https://github.com/Kofein123/Plotterm/blob/main/src/fonts/data/propis.ts",
+    "upstream_sha256": "8af63bc6b41d0a87df2d2aeaeec92d79d1238a0cb20cab64630e814c27b046bd",
+    "license": "MIT",
+    "license_file": "LICENSE_MIT.txt",
+    "glyphs": 33
+  },
+  {
+    "pack_id": "gost_a",
+    "name_ru": "ГОСТ тип А (узкий)",
+    "json_file": "gost_a.json",
+    "source_url": "https://github.com/Kofein123/Plotterm/blob/main/src/fonts/data/gostA.ts",
+    "upstream_sha256": "534564f15648e47c2695f287d410a3dc10cfe612357c4708eaeba71e42b3d33f",
+    "license": "SIL Open Font License 1.1",
+    "license_file": "OFL-1.1.txt",
+    "glyphs": 676
+  },
+  {
+    "pack_id": "gost_b",
+    "name_ru": "ГОСТ тип Б (широкий)",
+    "json_file": "gost_b.json",
+    "source_url": "https://github.com/Kofein123/Plotterm/blob/main/src/fonts/data/gostB.ts",
+    "upstream_sha256": "4f780e9443ddfd6dd6102f7b024cb69e7cf3bd50332834f2bc1b90703bb314b0",
+    "license": "SIL Open Font License 1.1",
+    "license_file": "OFL-1.1.txt",
+    "glyphs": 676
+  }
+]

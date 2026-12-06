@@ -21,6 +21,7 @@ else:
 
 datas = [
     (str(ROOT / "frontend" / "dist"), "frontend_dist"),
+    # Includes strokepacks/*.npz + manifest.json, fonts/handwriting/* (OFL TTFs + licenses), fonts/print/*
     (str(ROOT / "backend" / "data"), "backend/data"),
     (str(ROOT / "samples"), "samples"),
 ]
@@ -35,6 +36,10 @@ hiddenimports = (
         "pymupdf",
         "multipart",
         "python_multipart",
+        "fontTools.ttLib.woff2",
+        "brotli",
+        "_brotli",
+        "skimage.morphology._skeletonize_cy",
     ]
 )
 

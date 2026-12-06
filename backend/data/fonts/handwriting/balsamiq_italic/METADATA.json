@@ -1,0 +1,13 @@
+{
+  "pack_id": "balsamiq_italic",
+  "name_ru": "Balsamiq Sans Italic",
+  "font_file": "BalsamiqSans-Italic.ttf",
+  "source_url": "https://github.com/google/fonts/tree/main/ofl/balsamiqsans",
+  "upstream_file": "BalsamiqSans-Italic.ttf",
+  "upstream_sha256": "0a287472035409f556acd66c1c926047ee9829a62f88b0fa273591332a8606df",
+  "vendored_sha256": "86b4c364d5e22f0e2938c7bce25f20a70a9fc1d7a2c11ab8d9932354a06b64dc",
+  "axes": {},
+  "license": "SIL Open Font License 1.1",
+  "license_file": "OFL.txt",
+  "codepoints": 155
+}

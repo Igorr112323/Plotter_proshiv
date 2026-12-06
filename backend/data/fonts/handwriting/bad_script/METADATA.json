@@ -1,0 +1,13 @@
+{
+  "pack_id": "bad_script",
+  "name_ru": "Bad Script",
+  "font_file": "BadScript-Regular.ttf",
+  "source_url": "https://github.com/google/fonts/tree/main/ofl/badscript",
+  "upstream_file": "BadScript-Regular.ttf",
+  "upstream_sha256": "40ec737eee65ec4efbc24ae636fa31d7d84d1ccca83ab54cd555edb72cb3eaf0",
+  "vendored_sha256": "ec1e97fba9f99ed5502a782429c1740651f068095bfa64e49b89e162230e0cf5",
+  "axes": {},
+  "license": "SIL Open Font License 1.1",
+  "license_file": "OFL.txt",
+  "codepoints": 156
+}

@@ -1,0 +1,13 @@
+{
+  "pack_id": "neucha",
+  "name_ru": "Neucha",
+  "font_file": "Neucha-Regular.ttf",
+  "source_url": "https://github.com/google/fonts/tree/main/ofl/neucha",
+  "upstream_file": "Neucha.ttf",
+  "upstream_sha256": "7927bd6ce090fa032857dcbc3ad0e8b765c462d0a72a8779068132496b4e087d",
+  "vendored_sha256": "8913ef39638bcd7652dbc8a55a6745d6811020667365e972c975c28bcef306da",
+  "axes": {},
+  "license": "SIL Open Font License 1.1",
+  "license_file": "OFL.txt",
+  "codepoints": 153
+}

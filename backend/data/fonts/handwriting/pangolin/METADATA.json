@@ -1,0 +1,13 @@
+{
+  "pack_id": "pangolin",
+  "name_ru": "Pangolin",
+  "font_file": "Pangolin-Regular.ttf",
+  "source_url": "https://github.com/google/fonts/tree/main/ofl/pangolin",
+  "upstream_file": "Pangolin-Regular.ttf",
+  "upstream_sha256": "cf4f0a46704c7859d4943320fce6c6d06cc7dc450ef971c3676ef36f9f482299",
+  "vendored_sha256": "53f9e6347b0eec6d996aab43edf074519809b2caf0c8fa05d4f3ef6a378edb0a",
+  "axes": {},
+  "license": "SIL Open Font License 1.1",
+  "license_file": "OFL.txt",
+  "codepoints": 156
+}

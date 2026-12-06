@@ -16,6 +16,10 @@ scikit-image==0.26.0
 shapely==2.2.0
 pillow==13.0.0
 
+# StrokePack font importers (.ttf/.otf/.woff/.woff2 skeletonization & WOFF2 Brotli)
+fonttools==4.69.1
+brotli==1.2.1
+
 # Desktop shell (Edge WebView2 on Windows 10/11; pulls pythonnet on win32)
 pywebview==6.2.1
 

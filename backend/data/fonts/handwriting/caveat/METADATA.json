@@ -1,0 +1,15 @@
+{
+  "pack_id": "caveat",
+  "name_ru": "Caveat",
+  "font_file": "Caveat-Regular.ttf",
+  "source_url": "https://github.com/google/fonts/tree/main/ofl/caveat",
+  "upstream_file": "Caveat[wght].ttf",
+  "upstream_sha256": "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988",
+  "vendored_sha256": "2e2e82bc95ea230e679b7f581c26de07d8e1cb1cee20ca348a46d75cd337b740",
+  "axes": {
+    "wght": 400.0
+  },
+  "license": "SIL Open Font License 1.1",
+  "license_file": "OFL.txt",
+  "codepoints": 156
+}

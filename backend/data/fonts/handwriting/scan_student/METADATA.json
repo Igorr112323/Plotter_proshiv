@@ -1,0 +1,10 @@
+{
+  "pack_id": "scan_student",
+  "name_ru": "Живой студенческий конспект (сканы)",
+  "source_url": "https://github.com/tvoiotchim12/handwrite_text_generator-plotter",
+  "upstream_zip_sha256": "fcf3d189f86418824fdd515fd9c0e01c937b8989a028292df4eaaba289e2691f",
+  "vendored_sha256": "f831fe215013a9b31d918d80b0ff14ebed1d95094fada8dca64aeb742a807274",
+  "license": "MIT",
+  "license_file": "LICENSE",
+  "masks": 285
+}

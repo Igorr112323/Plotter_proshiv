@@ -1,0 +1,13 @@
+{
+  "pack_id": "bellota_italic",
+  "name_ru": "Bellota Light Italic",
+  "font_file": "Bellota-LightItalic.ttf",
+  "source_url": "https://github.com/google/fonts/tree/main/ofl/bellota",
+  "upstream_file": "Bellota-LightItalic.ttf",
+  "upstream_sha256": "6f61044daac01399bd7d1fd00c2ccfeb6b916f10f4c96a303e1a1007bb48e17d",
+  "vendored_sha256": "8022019e6760b54dd4351b20746cf136782029d6705096267def2567fa14e891",
+  "axes": {},
+  "license": "SIL Open Font License 1.1",
+  "license_file": "OFL.txt",
+  "codepoints": 156
+}
