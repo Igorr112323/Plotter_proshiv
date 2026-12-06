@@ -223,16 +223,16 @@ describe('Stage 3 UI: HandwritingView & SheetCanvas demo layers', () => {
     await waitFor(() => expect(apiMock.sampleLetterBias).toHaveBeenCalled());
     expect(useHandwritingStore.getState().draft?.personal_letter_bias).toEqual({ а: -0.05, н: 0.06 });
 
+    // Explicitly unlock physical pen before changing it.
+    fireEvent.click(screen.getByLabelText('Разблокировать перо'));
     // Gel pen preset updates width 0.38 mm & opacity 0.94 on session + preview
     const gelPreset = Array.from(screen.getByTestId('pen-presets').querySelectorAll('button')).find(
       (b) => b.textContent?.includes('Гелевая'),
     )!;
     fireEvent.click(gelPreset);
-    expect(useHandwritingStore.getState().draft?.pen_preset).toBe('gel');
-    expect(useHandwritingStore.getState().draft?.pen_width_mm).toBeCloseTo(0.38, 4);
     await waitFor(() =>
       expect(apiMock.patchHandwritingState).toHaveBeenCalledWith(
-        expect.objectContaining({ pen_preset: 'gel', pen_width_mm: 0.38, ink_opacity: 0.94 }),
+        expect.objectContaining({ pen_preset: 'gel' }),
       ),
     );
 

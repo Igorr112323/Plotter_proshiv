@@ -205,14 +205,15 @@ function LivePreviewCard({ profile }: { profile: HandwritingProfile }) {
   const applyToSheet = useHandwritingStore((s) => s.applyToSheet);
   const patchDemo = useHandwritingStore((s) => s.patchDemo);
   const inkPreset = useAppStore((s) => s.settings.ink_preset);
-  const sessionOpacity = useHandwritingStore((s) => s.state?.ink_opacity);
+  const sessionInk = useHandwritingStore((s) => s.state);
+  const sessionOpacity = sessionInk?.ink_opacity;
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const [showPenUp, setShowPenUp] = useState(false);
   const [applying, setApplying] = useState(false);
   const resolved = resolvePen(inkPreset, profile.pen_preset);
   const ink = {
-    color: profile.ink_color || resolved.color,
-    widthMm: profile.pen_width_mm ?? resolved.widthMm,
+    color: sessionInk?.ink_color || profile.ink_color || resolved.color,
+    widthMm: sessionInk?.pen_width_mm ?? profile.pen_width_mm ?? resolved.widthMm,
   };
   const inkOpacity = sessionOpacity ?? resolved.opacity;
 

@@ -40,6 +40,9 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [dragOver, setDragOver] = useState(false);
+  const [showOtherPacks, setShowOtherPacks] = useState(false);
+  const penUnlocked = useAppStore((s) => s.penUnlocked);
+  const documentInk = useHandwritingStore((s) => s.state);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -52,10 +55,14 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
   const donors = profile.donor_pack_ids ?? [];
   const basePack = packs.find((p) => p.info.pack_id === baseId);
   const compatibleIds = new Set(basePack?.compatible_with ?? []);
-  const penPreset = (profile.pen_preset ?? 'ballpoint') as PenPresetId;
+  const penPreset = (documentInk?.pen_preset ?? profile.pen_preset ?? 'pdf_ballpoint') as PenPresetId;
   const penMeta = PEN_PRESETS[penPreset] ?? PEN_PRESETS.ballpoint;
   const opacity = inkOpacity ?? penMeta.ink_opacity;
-  const currentColor = (profile.ink_color || INK_PRESETS[inkPreset]?.color || '#1D3C96').toLowerCase();
+  const currentColor = (documentInk?.ink_color || INK_PRESETS[inkPreset]?.color || '#2A469F').toLowerCase();
+
+  const visiblePacks = packs.filter((p) => showOtherPacks || !p.info.builtin ||
+    p.info.pack_category == null || p.info.pack_category === 'cursive' ||
+    p.info.pack_id === baseId || donors.includes(p.info.pack_id));
 
   const handleFiles = async (files: FileList | File[] | null | undefined) => {
     const file = files?.[0];
@@ -116,7 +123,7 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
           className="h-[34px] min-w-0 rounded-control border border-hairline bg-app/60 px-2.5 text-[12.5px] text-primary focus:border-accent/50 focus:outline-none disabled:opacity-60"
         >
           {!baseId && <option value="">Процедурный движок v1 (Stage 3)</option>}
-          {packs.map((p) => (
+          {visiblePacks.map((p) => (
             <option key={p.info.pack_id} value={p.info.pack_id}>
               {p.info.name_ru} — {packKindLabel(p)}
               {p.info.builtin ? '' : ' (мой)'}
@@ -136,6 +143,10 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
         </button>
       </div>
 
+      <label className="mt-2 flex items-center gap-2 text-[11px] text-secondary">
+        <input type="checkbox" checked={showOtherPacks} onChange={(e) => setShowOtherPacks(e.target.checked)} />
+        Показать полупечатные и чертёжные
+      </label>
       {basePack && (
         <p className="mt-1.5 text-[11px] leading-snug text-secondary">
           {basePack.info.description_ru || `${basePack.info.author} · ${basePack.info.license}`}
@@ -161,7 +172,7 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
             </span>
           </div>
           <div className="mt-1.5 flex flex-wrap gap-1.5" data-testid="donor-chips">
-            {packs
+            {visiblePacks
               .filter((p) => p.info.pack_id !== baseId)
               .map((p) => {
                 const compatible = compatibleIds.has(p.info.pack_id);
@@ -206,6 +217,14 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
             {(profile.pen_width_mm ?? penMeta.pen_width_mm).toFixed(2)} мм
           </span>
         </div>
+        <label className="mt-2 flex items-center gap-2 text-[11px] text-secondary">
+          <input type="checkbox" checked={penUnlocked} onChange={(e) => useAppStore.setState({ penUnlocked: e.target.checked })} />
+          Разблокировать перо
+        </label>
+        {!penUnlocked && <p className="mt-1 text-[11px] text-secondary">
+          Ручка как в PDF: {(documentInk?.pen_width_mm ?? 0.21).toFixed(2)} мм · {documentInk?.ink_color ?? '#2A469F'}
+        </p>}
+        {penUnlocked && <>
         <div className="mt-1.5 grid grid-cols-4 gap-1" data-testid="pen-presets">
           {PRESET_ORDER.map((id) => {
             const active = penPreset === id;
@@ -214,7 +233,7 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
                 key={id}
                 type="button"
                 disabled={locked}
-                onClick={() => patchPackConfig({ pen_preset: id })}
+                onClick={() => void patchDemo({ pen_preset: id })}
                 className={cn(
                   'flex flex-col items-center rounded-[8px] border px-1.5 py-1.5 transition-colors',
                   active
@@ -245,7 +264,7 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
                   disabled={locked}
                   onClick={() => {
                     void patchSettings({ ink_preset: ink.id as InkPreset });
-                    patchPackConfig({ ink_color: ink.color });
+                    void patchDemo({ ink_color: ink.color });
                   }}
                   className={cn(
                     'flex h-6 w-6 items-center justify-center rounded-full border-2 transition-transform',
@@ -268,7 +287,7 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
                 aria-label="Свой цвет чернил"
                 value={currentColor}
                 disabled={locked}
-                onChange={(e) => patchPackConfig({ ink_color: e.target.value.toUpperCase() })}
+                onChange={(e) => void patchDemo({ ink_color: e.target.value.toUpperCase() })}
                 className="h-4 w-4 cursor-pointer rounded border-0 bg-transparent p-0"
               />
               <span className="tnum uppercase">{currentColor}</span>
@@ -285,6 +304,7 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
           unit="%"
           onChange={(v) => void patchDemo({ ink_opacity: Number((v / 100).toFixed(2)) })}
         />
+        </>}
       </div>
 
       {/* Drag & drop font import */}

@@ -141,6 +141,7 @@ function scheduleSettingsSync(
 }
 
 interface AppState {
+  penUnlocked: boolean;
   activeTab: AppTab;
   projectName: string;
   leftSidebarOpen: boolean;
@@ -256,6 +257,7 @@ function errorMessage(err: unknown): string {
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
+  penUnlocked: false,
   activeTab: 'import',
   projectName: 'Без названия',
   leftSidebarOpen: true,

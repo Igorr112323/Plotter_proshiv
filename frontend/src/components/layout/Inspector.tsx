@@ -21,6 +21,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 export function Inspector() {
   const settings = useAppStore((s) => s.settings);
+  const penUnlocked = useAppStore((s) => s.penUnlocked);
+  const docInk = useHandwritingStore((s) => s.state);
   const patchSettings = useAppStore((s) => s.patchSettings);
   const beginTransient = useAppStore((s) => s.beginTransient);
   const endTransient = useAppStore((s) => s.endTransient);
@@ -249,8 +251,13 @@ export function Inspector() {
 
         {/* Pen tip + Ink */}
         <Section title="Перо и чернила">
+          <label className="flex items-center gap-2 text-[11px] text-secondary">
+            <input type="checkbox" checked={penUnlocked} onChange={(e) => useAppStore.setState({ penUnlocked: e.target.checked })} />
+            Разблокировать перо
+          </label>
+          {!penUnlocked && <p className="mt-2 text-[11px] text-secondary">Ручка как в PDF: {(docInk?.pen_width_mm ?? 0.21).toFixed(2)} мм · {docInk?.ink_color ?? '#2A469F'}</p>}
+          {penUnlocked && <>
           <PenTipRow />
-
           <div className="grid grid-cols-2 gap-1.5">
             {Object.values(INK_PRESETS).map((ink) => {
               const active = settings.ink_preset === ink.id;
@@ -258,7 +265,7 @@ export function Inspector() {
                 <button
                   key={ink.id}
                   type="button"
-                  onClick={() => patchSettings({ ink_preset: ink.id as InkPreset })}
+                  onClick={() => { void patchSettings({ ink_preset: ink.id as InkPreset }); void patchDemo({ ink_color: ink.color }); }}
                   className={cn(
                     'flex items-center gap-2 rounded-control border px-2.5 py-2 text-left transition-all',
                     active ? 'border-accent bg-accent-soft/60' : 'border-hairline hover:bg-[var(--bg-hover)]',
@@ -275,6 +282,7 @@ export function Inspector() {
               );
             })}
           </div>
+          </>}
           <p className="mt-2 text-[11px] leading-snug text-tertiary">
             Перо задаёт физическую толщину штриха (0,22–0,45 мм) для экрана и SVG; плоттер пишет установленной ручкой.
           </p>
@@ -287,10 +295,9 @@ export function Inspector() {
 
 function PenTipRow() {
   const draft = useHandwritingStore((s) => s.draft);
-  const patchPackConfig = useHandwritingStore((s) => s.patchPackConfig);
   const patchDemo = useHandwritingStore((s) => s.patchDemo);
   const opacity = useHandwritingStore((s) => s.state?.ink_opacity);
-  const current = (draft?.pen_preset ?? 'ballpoint') as PenPresetId;
+  const current = useHandwritingStore((s) => s.state?.pen_preset) ?? 'pdf_ballpoint';
   return (
     <>
       <div className="mb-2 grid grid-cols-4 gap-1" data-testid="inspector-pen-presets">
@@ -301,7 +308,7 @@ function PenTipRow() {
               key={id}
               type="button"
               disabled={!draft || draft.is_locked}
-              onClick={() => patchPackConfig({ pen_preset: id })}
+              onClick={() => void patchDemo({ pen_preset: id })}
               className={cn(
                 'rounded-[7px] border px-1 py-1 text-center transition-colors disabled:opacity-50',
                 active
