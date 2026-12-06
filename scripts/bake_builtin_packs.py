@@ -193,6 +193,55 @@ def bake_all(
             if n:
                 added += n
                 pack.info.license += f"; {n} missing glyphs from {did} (SIL OFL 1.1)"
+        if pid == "propis":
+            # These two hand-drawn monoline digits replace ambiguous outline-skeleton
+            # donor glyphs. The open bowls distinguish 3 from 8 and 5 from 6.
+            for ch, points in {
+                "3": [
+                    (0.10, -1.29),
+                    (0.23, -1.39),
+                    (0.43, -1.42),
+                    (0.61, -1.36),
+                    (0.68, -1.25),
+                    (0.66, -1.12),
+                    (0.57, -1.00),
+                    (0.40, -0.85),
+                    (0.54, -0.82),
+                    (0.65, -0.72),
+                    (0.70, -0.59),
+                    (0.68, -0.41),
+                    (0.60, -0.24),
+                    (0.47, -0.11),
+                    (0.28, -0.05),
+                    (0.10, -0.09),
+                ],
+                "5": [
+                    (0.70, -1.39),
+                    (0.23, -1.39),
+                    (0.18, -0.84),
+                    (0.30, -0.88),
+                    (0.45, -0.89),
+                    (0.58, -0.84),
+                    (0.66, -0.74),
+                    (0.69, -0.60),
+                    (0.66, -0.44),
+                    (0.58, -0.27),
+                    (0.46, -0.14),
+                    (0.30, -0.07),
+                    (0.15, -0.08),
+                    (0.08, -0.13),
+                ],
+            }.items():
+                pack.glyphs[ch] = [
+                    PackAllograph(
+                        id=f"propis_digit_{ch}",
+                        advance=0.82,
+                        ligature_allowed=False,
+                        entry=points[0],
+                        exit=points[-1],
+                        strokes=[points],
+                    )
+                ]
         cov, miss = pack.coverage_of(REQUIRED_KRN_CHARS)
         pack.info.coverage = cov
         pack.info.missing_required = miss

@@ -178,6 +178,7 @@
   {
     "pack_id": "propis",
     "name_ru": "Школьная пропись (связная)",
+    "pack_category": "cursive",
     "author": "",
     "source_format": "json",
     "source_url": "",
@@ -195,7 +196,7 @@
     "tags": [],
     "description_ru": "",
     "allographs": 153,
-    "size_bytes": 31415
+    "size_bytes": 31269
   },
   {
     "pack_id": "scan_student",

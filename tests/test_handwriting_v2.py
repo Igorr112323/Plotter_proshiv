@@ -779,3 +779,14 @@ def test_section3_red_ink_absorption_matches_original(client: TestClient, krn_an
     assert source_mass > 0
     ratio = blue_red_absorption(image) / source_mass
     assert 0.8 <= ratio <= 1.2, f"section 3 red absorption ratio: {ratio:.3f}"
+
+
+def test_propis_three_and_five_are_open_monoline_digits() -> None:
+    pack = get_pack_store().get("propis")
+    for ch in "35":
+        digit = pack.glyphs[ch][0]
+        assert digit.id == f"propis_digit_{ch}"
+        assert not digit.ligature_allowed
+        assert len(digit.strokes) == 1 and not digit.post and not digit.closed_loops
+        assert len(digit.strokes[0]) >= 10
+        assert np.linalg.norm(np.asarray(digit.strokes[0][0]) - np.asarray(digit.strokes[0][-1])) > 1

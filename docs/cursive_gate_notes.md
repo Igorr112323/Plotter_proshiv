@@ -2,7 +2,7 @@
 
 These are observations, not approvals for automatic use. The final gate must inspect complete rendered words, every required character and digits, and the actual skeletons at document scale.
 
-- **propis**: the existing pack's sampled `3` resembles `8`, and `5` resembles `6`. Its forms still need word-level and donor-fill inspection.
+- **propis**: replaced the ambiguous donor `3` and `5` with hand-drawn open monoline forms; a preliminary digit strip was inspected. Other donor digits still show extra overlapping segments, especially `0`, `1`, `2`, `4`, `6`, `7` and `9`. The base has not passed the gate: its Cyrillic word rendering and donor-filled characters still need inspection and cleanup.
 - **scan_student**: the sampled skeleton has doubled strokes and small spurs, particularly in `д`, `в` and `0`. It needs cleaning and table/spacing inspection before it can pass.
 - **Miama** (Google Fonts, OFL): the downloaded font lacks all tested Cyrillic lowercase letters, so cannot pass the Russian cursive gate without another source.
 - **Marck Script** (Google Fonts, OFL): the original font has Russian cursive letterforms, but its automatically imported skeleton shows loops and extra internal lines. It is not approved as an automatically generated pack without skeleton cleanup and another visual gate.
