@@ -251,11 +251,40 @@ def measure_stroke_x_height_mm(strokes: list[list[Point2]], baseline_y_mm: float
     return round(float(val), 3)
 
 
+def estimate_strokes_baseline_mm(
+    strokes: list[list[Point2]],
+    *,
+    fallback_y_mm: float | None = None,
+) -> float | None:
+    """Modal bottom of vector polylines in 0.5 mm x-bins (compensates skeleton inset vs ink edge)."""
+    if not strokes:
+        return fallback_y_mm
+    xs_all = [p[0] for s in strokes for p in s]
+    if not xs_all:
+        return fallback_y_mm
+    x0 = min(xs_all)
+    sampled = densify_strokes(strokes, step_mm=0.15)
+    arr = np.asarray(sampled, dtype=np.float64)
+    bins = np.floor((arr[:, 0] - x0) / 0.5).astype(int)
+    bottoms: list[float] = []
+    weights: list[float] = []
+    for b in np.unique(bins):
+        col = arr[bins == b, 1]
+        if col.size >= 2:
+            bottoms.append(float(col.max()))
+            weights.append(float(col.size))
+    if len(bottoms) < 4:
+        return fallback_y_mm
+    b_arr = np.asarray(bottoms)
+    w_arr = np.sqrt(np.asarray(weights))
+    return float(_modal_value(b_arr, w_arr, 0.08))
+
+
 def find_colliding_rows(
     row_strokes: list[list[list[Point2]]],
     *,
-    clearance_mm: float = 0.06,
-    bin_mm: float = 0.4,
+    clearance_mm: float = 0.08,
+    bin_mm: float = 0.25,
 ) -> set[int]:
     """Return row indices whose ink touches/overlaps the next row at the same x-bin.
 

@@ -17,6 +17,10 @@ from backend.app.services.handwriting.glyphs import reset_glyph_library_cache
 from backend.app.services.handwriting.registry import reset_profile_registry
 from backend.app.services.handwriting.sheet_synthesis import reset_handwriting_session
 from backend.app.services.handwriting.synthesizer import reset_synthesizer_cache
+from backend.app.services.ocr.cache import reset_ocr_cache
+from backend.app.services.ocr.crops import reset_crop_cache
+from backend.app.services.ocr.settings_store import reset_ocr_service, reset_ocr_settings_store
+from backend.app.services.ocr.vault import reset_key_vault
 from backend.app.services.pdf_analyzer import store as analysis_store_module
 from backend.app.services.pdf_analyzer.models import AnalysisOptions, DocumentAnalysis
 from backend.app.services.pdf_analyzer.pipeline import analyze_documents
@@ -43,11 +47,21 @@ def isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterat
     reset_handwriting_session()
     reset_synthesizer_cache()
     reset_glyph_library_cache()
+    reset_ocr_service()
+    reset_ocr_settings_store()
+    reset_key_vault()
+    reset_ocr_cache()
+    reset_crop_cache()
     yield data_dir
     reset_profile_registry()
     reset_handwriting_session()
     reset_synthesizer_cache()
     reset_glyph_library_cache()
+    reset_ocr_service()
+    reset_ocr_settings_store()
+    reset_key_vault()
+    reset_ocr_cache()
+    reset_crop_cache()
     reset_pipeline_store()
     config.get_settings.cache_clear()
     settings_store_module._settings_store = None

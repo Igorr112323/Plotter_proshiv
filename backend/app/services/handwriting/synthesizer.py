@@ -343,6 +343,29 @@ class HandwritingSynthesizer:
         return total
 
     # -- public render ------------------------------------------------------
+    def measure_words_mm(
+        self,
+        profile: HandwritingProfile,
+        text: str,
+        *,
+        page_index: int = 0,
+        seed_salt: int = 0,
+    ) -> tuple[list[tuple[str, float]], float]:
+        """Natural mm widths of whitespace-separated words + inter-word space width.
+
+        Uses the exact same glyph resolution/advances as ``render`` so multi-slot section
+        reflow (short first line after a printed label, full-width following lines) is exact.
+        """
+        clean = normalize_text(text).replace("\n", " ")
+        words = [w for w in clean.split(" ") if w]
+        missing: set[str] = set()
+        out: list[tuple[str, float]] = []
+        for wi, w in enumerate(words):
+            chars = self._resolve_word(profile, w, page_index, wi, seed_salt, missing, 8)
+            out.append((w, self._word_natural_width(chars)))
+        space_w = profile.style.word_spacing * profile.style.x_height_mm
+        return out, space_w
+
     def render(
         self,
         profile: HandwritingProfile,
@@ -381,15 +404,18 @@ class HandwritingSynthesizer:
             resolved_lines.append(items)
 
         # 2) Greedy mm wrap with bounded end-of-line squeeze
-        min_squeeze = 1.0 - 0.15 * style.end_of_line_squeeze
+        min_squeeze = (
+            req.min_squeeze if req.min_squeeze is not None else 1.0 - 0.15 * style.end_of_line_squeeze
+        )
         wrapped: list[tuple[list[tuple[int, str, list[_ResolvedChar], float]], float]] = []
+        truncated = False
         for items in resolved_lines:
             if not items:
                 wrapped.append(([], 1.0))
                 continue
             cur: list[tuple[int, str, list[_ResolvedChar], float]] = []
             cur_w = 0.0
-            for item in items:
+            for item_pos, item in enumerate(items):
                 wwidth = self._word_natural_width(item[2])
                 if not cur:
                     if wwidth <= req.max_width_mm:
@@ -419,7 +445,9 @@ class HandwritingSynthesizer:
                 if needed <= req.max_width_mm:
                     cur.append(item)
                     cur_w = needed
-                elif style.end_of_line_squeeze > 0.0 and needed / min_squeeze >= req.max_width_mm:
+                elif (
+                    style.end_of_line_squeeze > 0.0 or req.min_squeeze is not None
+                ) and needed * min_squeeze <= req.max_width_mm:
                     # Human squeeze near the right margin: fit short last word cleanly
                     factor = max(min_squeeze, req.max_width_mm / needed)
                     cur.append(item)
@@ -434,12 +462,22 @@ class HandwritingSynthesizer:
                         wrapped.append(([(item[0], item[1], item[2], 0.0)], req.max_width_mm / wwidth))
                         cur, cur_w = [], 0.0
                 if len(wrapped) >= req.max_lines:
+                    if item_pos < len(items) - 1 or cur:
+                        truncated = True
                     break
+            if truncated:
+                break
             if cur and len(wrapped) < req.max_lines:
                 wrapped.append((cur, 1.0))
-            if len(wrapped) >= req.max_lines:
+            elif cur:
+                truncated = True
+            if len(wrapped) >= req.max_lines and items is not resolved_lines[-1]:
+                if any(later for later in resolved_lines[resolved_lines.index(items) + 1 :]):
+                    truncated = True
                 break
-        wrapped = wrapped[: req.max_lines]
+        if len(wrapped) > req.max_lines:
+            wrapped = wrapped[: req.max_lines]
+            truncated = True
 
         # 3) Render each line with context-aware noise & micro-pauses
         perlin_x = Perlin2D((profile.seed ^ 0x5A17C9) & 0xFFFFFFFFFFFFFFFF)
@@ -524,6 +562,7 @@ class HandwritingSynthesizer:
                     baseline_y_mm=round(base_y0, 3),
                     bbox_mm=tuple(round(v, 3) for v in bbox),  # type: ignore[arg-type]
                     stroke_indices=list(range(line_start_idx, len(all_strokes))),
+                    applied_squeeze=round(sx_mul, 4),
                 )
             )
 
@@ -545,6 +584,7 @@ class HandwritingSynthesizer:
             svg=svg,
             metrics=metrics,
             missing_chars=sorted(missing),
+            truncated=truncated,
         )
 
     # -- placement & micro-lifts -------------------------------------------

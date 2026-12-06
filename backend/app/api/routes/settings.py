@@ -17,7 +17,12 @@ async def read_settings() -> AppSettings:
 
 @router.patch("", response_model=AppSettings)
 async def update_settings(patch: AppSettingsUpdate) -> AppSettings:
-    return get_settings_store().update(patch)
+    saved = get_settings_store().update(patch)
+    if "gravity" in patch.model_fields_set and patch.gravity is not None:
+        from backend.app.services.baseline_gravity.engine import rebuild_existing_pipeline_pages
+
+        rebuild_existing_pipeline_pages()
+    return saved
 
 
 @router.post("/reset", response_model=AppSettings)

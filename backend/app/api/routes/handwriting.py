@@ -142,6 +142,10 @@ async def patch_state(patch: DemoStatePatch) -> HandwritingStateResponse:
                 snap_to_baseline=True if legacy_offset is not None else None,
             )
         )
+        if session.use_pipeline:
+            from backend.app.services.baseline_gravity.engine import rebuild_existing_pipeline_pages
+
+            rebuild_existing_pipeline_pages()
     if patch.ink_color is not None:
         session.ink_color = patch.ink_color
     if patch.pen_width_mm is not None:

@@ -68,7 +68,7 @@ class DocumentBlock(BaseModel):
 
     @property
     def crop_url(self) -> str:
-        return f"/api/pipeline/blocks/{self.page_index}/{self.id}/crop"
+        return f"/api/pipeline/pages/{self.page_index}/blocks/{self.id}/crop"
 
     @classmethod
     def from_analysis_block(

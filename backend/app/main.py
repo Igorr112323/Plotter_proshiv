@@ -54,6 +54,25 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
 
     application.include_router(api_router)
 
+    from backend.app.services.ocr.base import OcrError
+    from backend.app.services.ocr.vault import get_key_vault
+
+    @application.exception_handler(OcrError)
+    async def ocr_error_handler(_request: Request, exc: OcrError) -> JSONResponse:
+        # Defense-in-depth: never let an API key escape in an error payload, even if a remote
+        # server echoed the Authorization header back in its error body.
+        msg = exc.message_ru
+        try:
+            secret = get_key_vault().get_api_key()
+        except Exception:  # noqa: BLE001 - error handler must never fail on vault I/O
+            secret = None
+        if secret and len(secret) >= 4:
+            msg = msg.replace(secret, "***")
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": msg, "retryable": exc.retryable},
+        )
+
     @application.exception_handler(404)
     async def not_found_handler(request: Request, exc: Exception) -> Response:
         if request.url.path.startswith("/api/"):

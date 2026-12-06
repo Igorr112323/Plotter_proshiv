@@ -288,6 +288,9 @@ class RenderTextRequest(BaseModel):
     max_width_mm: float = Field(default=180.0, gt=10.0, le=1000.0)
     line_pitch_mm: float = Field(default=5.69, gt=3.0, le=30.0)
     max_lines: int = Field(default=12, ge=1, le=200)
+    min_squeeze: float | None = Field(
+        default=None, ge=0.55, le=1.0, description="Нижний предел мягкого сжатия строки (Stage 4)"
+    )
     ink_color: str = "#1E3F99"
     pen_width_mm: float = Field(default=0.36, gt=0.05, le=1.5)
     flatten_tolerance_mm: float = Field(default=0.12, ge=0.04, le=0.40)
@@ -320,6 +323,7 @@ class SynthesizedLine(BaseModel):
     baseline_y_mm: float
     bbox_mm: tuple[float, float, float, float]
     stroke_indices: list[int] = Field(default_factory=list)
+    applied_squeeze: float = 1.0
 
 
 class RenderTextResponse(BaseModel):
@@ -329,6 +333,7 @@ class RenderTextResponse(BaseModel):
     svg: str
     metrics: StrokeMetrics
     missing_chars: list[str] = Field(default_factory=list)
+    truncated: bool = False
 
 
 class DemoSheetRequest(BaseModel):

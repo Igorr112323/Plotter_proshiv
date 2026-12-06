@@ -33,10 +33,10 @@ class BaselineGravityConfig(BaseModel):
     baseline_jitter_mm: float = Field(default=0.12, ge=0.0, le=0.4)
     auto_fit_height: bool = True
     line_fill_ratio: float = Field(
-        default=0.35,
+        default=0.32,
         ge=0.22,
         le=0.48,
-        description="Целевое отношение x-height к шагу строки (5.69 мм -> ~1.99 мм)",
+        description="Целевое отношение x-height к шагу строки (5.69 мм -> ~1.82 мм)",
     )
     auto_squeeze_min: float = Field(default=0.78, ge=0.60, le=1.0)
     deskew_line: bool = False
@@ -114,7 +114,7 @@ def fit_x_height_mm(
     if not cfg.auto_fit_height and profile_x_height_mm is not None:
         target = float(profile_x_height_mm)
     if cfg.auto_fit_height:
-        band_cap = (pitch - 0.12) / 3.04
+        band_cap = (pitch - 0.12) / 3.05
         target = min(target, max(1.35, band_cap))
     return max(1.1, min(3.2, target))
 

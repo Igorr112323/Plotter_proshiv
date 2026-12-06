@@ -91,6 +91,12 @@ class PipelineStore:
                 raise KeyError(block.id)
             self.set_page(page)
 
+    def clear_page(self, page_index: int) -> None:
+        with self._lock:
+            self._ensure_loaded()
+            if self._pages.pop(page_index, None) is not None:
+                self._persist()
+
     def clear(self) -> None:
         with self._lock:
             self._pages.clear()

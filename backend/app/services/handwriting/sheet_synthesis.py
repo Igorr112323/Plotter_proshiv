@@ -183,12 +183,37 @@ def gravity_profile_view(
     profile: HandwritingProfile, line_pitch_mm: float, cfg: BaselineGravityConfig
 ) -> HandwritingProfile:
     """Apply document auto-fit x-height without mutating the stored profile."""
-    xh = fit_x_height_mm(line_pitch_mm, cfg, profile_x_height_mm=profile.style.x_height_mm)
-    if abs(profile.style.x_height_mm - xh) < 1e-4:
+    st = profile.style
+    xh = fit_x_height_mm(line_pitch_mm, cfg, profile_x_height_mm=st.x_height_mm)
+    if not cfg.auto_fit_height:
+        if abs(st.x_height_mm - xh) < 1e-4:
+            return profile
+        return profile.model_copy(update={"style": st.model_copy(update={"x_height_mm": round(xh, 4)})})
+
+    # Fit the full vertical envelope (ascenders + caps + descenders + noise) into the grid pitch
+    # on a transient view copy: x_height stays ~1.82 mm on 5.69 mm KRN rules while extreme
+    # profile proportions (asc 1.35 / cap 1.25 / desc 1.35) are tucked so rows never collide.
+    wave = min(st.baseline_wave_amp, 0.06) if line_pitch_mm < 6.2 else st.baseline_wave_amp
+    noise = min(st.hand_noise_amp, 0.08)
+    gap = max(0.22, 2.0 * (wave + 0.8 * noise + 0.5 * cfg.baseline_jitter_mm) + 0.08)
+    avail = max(2.2, line_pitch_mm - gap)
+    desc_budget = min(1.95, avail * 0.31)
+    asc_budget = max(1.2, avail - desc_budget)
+    h_max = 1.0 + 0.85 * st.size_jitter
+    desc_fit = max(0.55, desc_budget / max(0.2, xh * h_max * 1.06))
+    asc_fit = max(0.45, (asc_budget / max(0.2, xh * h_max) - 1.0) / 1.04)
+    cap_fit = max(0.60, asc_budget / max(0.2, xh * h_max * 2.09))
+    update = {
+        "x_height_mm": round(xh, 4),
+        "baseline_wave_amp": round(wave, 4),
+        "hand_noise_amp": round(noise, 4),
+        "ascender_scale": round(min(st.ascender_scale, asc_fit), 4),
+        "descender_scale": round(min(st.descender_scale, desc_fit), 4),
+        "capital_scale": round(min(st.capital_scale, cap_fit), 4),
+    }
+    if all(abs(getattr(st, k) - v) < 1e-4 for k, v in update.items()):
         return profile
-    return profile.model_copy(
-        update={"style": profile.style.model_copy(update={"x_height_mm": round(xh, 4)})}
-    )
+    return profile.model_copy(update={"style": st.model_copy(update=update)})
 
 
 def line_gravity_jitter(
