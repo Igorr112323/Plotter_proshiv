@@ -27,4 +27,8 @@ async def update_settings(patch: AppSettingsUpdate) -> AppSettings:
 
 @router.post("/reset", response_model=AppSettings)
 async def reset_settings() -> AppSettings:
-    return get_settings_store().reset()
+    fresh = get_settings_store().reset()
+    from backend.app.services.baseline_gravity.engine import rebuild_existing_pipeline_pages
+
+    rebuild_existing_pipeline_pages()
+    return fresh

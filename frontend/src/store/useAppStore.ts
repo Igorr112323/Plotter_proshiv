@@ -1,19 +1,21 @@
 import { create } from 'zustand';
 import { api, ApiError } from '../lib/api';
-import type {
-  AppSettings,
-  AppTab,
-  DocumentAnalysis,
-  DocumentInfo,
-  DocumentRole,
-  DrawnStroke,
-  HealthResponse,
-  LayerId,
-  LayerState,
-  RectMm,
-  ResolvedTheme,
-  SystemInfo,
-  ThemeMode,
+import {
+  DEFAULT_GRAVITY,
+  type AppSettings,
+  type AppTab,
+  type BaselineGravityConfig,
+  type DocumentAnalysis,
+  type DocumentInfo,
+  type DocumentRole,
+  type DrawnStroke,
+  type HealthResponse,
+  type LayerId,
+  type LayerState,
+  type RectMm,
+  type ResolvedTheme,
+  type SystemInfo,
+  type ThemeMode,
 } from '../lib/types';
 import { clamp } from '../lib/units';
 
@@ -41,6 +43,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   margin_right_mm: 5,
   margin_bottom_mm: 8,
   ink_preset: 'ballpoint_blue',
+  gravity: { ...DEFAULT_GRAVITY },
   snap_to_baseline: true,
   baseline_offset_mm: 0.15,
   baseline_jitter_mm: 0.12,
@@ -48,6 +51,29 @@ const DEFAULT_SETTINGS: AppSettings = {
   show_left_sidebar: true,
   show_inspector: true,
 };
+
+export function normalizeSettings(raw: AppSettings): AppSettings {
+  const g: BaselineGravityConfig = {
+    ...DEFAULT_GRAVITY,
+    ...(raw.gravity ?? {}),
+  };
+  // Migrate legacy flat keys when nested gravity was absent (v1 .inkflow / old settings.json)
+  if (!raw.gravity) {
+    if (typeof raw.snap_to_baseline === 'boolean') g.enabled = raw.snap_to_baseline;
+    if (typeof raw.baseline_offset_mm === 'number') g.baseline_offset_mm = raw.baseline_offset_mm;
+    if (typeof raw.baseline_jitter_mm === 'number') g.baseline_jitter_mm = raw.baseline_jitter_mm;
+    if (typeof raw.auto_fit_line_height === 'boolean') g.auto_fit_height = raw.auto_fit_line_height;
+  }
+  return {
+    ...DEFAULT_SETTINGS,
+    ...raw,
+    gravity: g,
+    snap_to_baseline: g.enabled,
+    baseline_offset_mm: g.baseline_offset_mm,
+    baseline_jitter_mm: g.baseline_jitter_mm,
+    auto_fit_line_height: g.auto_fit_height,
+  };
+}
 
 const DEFAULT_LAYERS: Record<LayerId, LayerState> = {
   blank: { visible: true, opacity: 1 },
@@ -82,14 +108,33 @@ function applyThemeToDom(mode: ThemeMode): ResolvedTheme {
 let toastCounter = 0;
 let strokeCounter = 0;
 let settingsSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let lastSyncedGravityJson: string | null = null;
 
-function scheduleSettingsSync(settings: AppSettings, immediate = false): void {
+function scheduleSettingsSync(
+  settings: AppSettings,
+  immediate = false,
+  gravityChangedHint = false,
+): void {
   if (settingsSyncTimer) clearTimeout(settingsSyncTimer);
   const run = () => {
     settingsSyncTimer = null;
-    void api.updateSettings(settings).catch(() => {
-      useAppStore.getState().pushToast('Не удалось сохранить настройки на диск', 'warning');
-    });
+    const gravityJson = JSON.stringify(settings.gravity);
+    const gravityChanged =
+      gravityChangedHint ||
+      (lastSyncedGravityJson !== null && lastSyncedGravityJson !== gravityJson);
+    void Promise.resolve(api.updateSettings(settings))
+      .then(() => {
+        lastSyncedGravityJson = gravityJson;
+        if (gravityChanged) {
+          // Backend rebuilt existing pipeline pages synchronously inside PATCH /api/settings
+          void import('./usePipelineStore').then((m) =>
+            m.usePipelineStore.getState().scheduleReload(30),
+          );
+        }
+      })
+      .catch(() => {
+        useAppStore.getState().pushToast('Не удалось сохранить настройки на диск', 'warning');
+      });
   };
   if (immediate) run();
   else settingsSyncTimer = setTimeout(run, 280);
@@ -158,7 +203,11 @@ interface AppState {
   pushHistory: () => void;
   beginTransient: () => void;
   endTransient: () => void;
-  patchSettings: (patch: Partial<AppSettings>, options?: { history?: boolean; persist?: boolean }) => void;
+  patchSettings: (
+    patch: Partial<Omit<AppSettings, 'gravity'>> & { gravity?: Partial<BaselineGravityConfig> },
+    options?: { history?: boolean; persist?: boolean },
+  ) => void;
+  patchGravity: (patch: Partial<BaselineGravityConfig>, options?: { history?: boolean }) => void;
   resetSettings: () => Promise<void>;
   undo: () => void;
   redo: () => void;
@@ -295,7 +344,11 @@ export const useAppStore = create<AppState>((set, get) => ({
             return null;
           }
         })();
-        const effective = prefersLocalTheme ? { ...settings, theme: prefersLocalTheme } : settings;
+        const normalized = normalizeSettings(settings);
+        lastSyncedGravityJson = JSON.stringify(normalized.gravity);
+        const effective = prefersLocalTheme
+          ? { ...normalized, theme: prefersLocalTheme }
+          : normalized;
         set({
           settings: effective,
           resolvedTheme: applyThemeToDom(effective.theme),
@@ -349,23 +402,50 @@ export const useAppStore = create<AppState>((set, get) => ({
   patchSettings: (patch, options) => {
     if (options?.history !== false) get().pushHistory();
     set((s) => {
-      const next: AppSettings = {
+      const legacyGravity: Partial<BaselineGravityConfig> = {};
+      if (patch.snap_to_baseline !== undefined) legacyGravity.enabled = patch.snap_to_baseline;
+      if (patch.baseline_offset_mm !== undefined)
+        legacyGravity.baseline_offset_mm = patch.baseline_offset_mm;
+      if (patch.baseline_jitter_mm !== undefined)
+        legacyGravity.baseline_jitter_mm = patch.baseline_jitter_mm;
+      if (patch.auto_fit_line_height !== undefined)
+        legacyGravity.auto_fit_height = patch.auto_fit_line_height;
+      const gravityChanged = Boolean(patch.gravity) || Object.keys(legacyGravity).length > 0;
+      const mergedGravity: BaselineGravityConfig = {
+        ...s.settings.gravity,
+        ...legacyGravity,
+        ...(patch.gravity ?? {}),
+      };
+      const next: AppSettings = normalizeSettings({
         ...s.settings,
         ...patch,
+        gravity: mergedGravity,
         page: patch.page ? { ...patch.page } : s.settings.page,
-      };
+      });
       const resolvedTheme = patch.theme ? applyThemeToDom(patch.theme) : s.resolvedTheme;
-      if (options?.persist !== false) scheduleSettingsSync(next);
+      if (options?.persist !== false) {
+        scheduleSettingsSync(next, false, gravityChanged);
+      } else if (gravityChanged) {
+        void import('./usePipelineStore').then((m) =>
+          m.usePipelineStore.getState().scheduleReload(500),
+        );
+      }
       return { settings: next, resolvedTheme };
     });
+  },
+
+  patchGravity: (gravity, options) => {
+    get().patchSettings({ gravity }, { history: options?.history ?? false });
   },
 
   resetSettings: async () => {
     get().pushHistory();
     try {
       const fresh = await api.resetSettings();
-      set({ settings: fresh, resolvedTheme: applyThemeToDom(fresh.theme) });
+      const norm = normalizeSettings(fresh);
+      set({ settings: norm, resolvedTheme: applyThemeToDom(norm.theme) });
       get().pushToast('Настройки сброшены к значениям по умолчанию', 'success');
+      void import('./usePipelineStore').then((m) => m.usePipelineStore.getState().scheduleReload(60));
     } catch (err) {
       get().pushToast(errorMessage(err), 'error');
     }
@@ -558,7 +638,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         blank: result.documents.blank,
         filled: result.documents.filled,
-        settings: result.manifest.settings,
+        settings: normalizeSettings(result.manifest.settings),
         resolvedTheme: applyThemeToDom(result.manifest.settings.theme),
         projectName: result.manifest.name,
         activePage: 0,
@@ -568,6 +648,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         exclusions: [],
       });
       get().pushToast(`Проект «${result.manifest.name}» открыт`, 'success');
+      void import('./usePipelineStore').then((m) => m.usePipelineStore.getState().afterProjectOpen());
+      void import('./useHandwritingStore').then((m) => m.useHandwritingStore.getState().refreshState(false));
       return true;
     } catch (err) {
       get().pushToast(errorMessage(err), 'error');

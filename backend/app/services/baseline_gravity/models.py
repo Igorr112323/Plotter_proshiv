@@ -41,6 +41,7 @@ class DocumentBlock(BaseModel):
     ocr_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     ocr_provider: str | None = None
     text: str = ""
+    rendered_text: str = ""
     is_user_edited: bool = False
 
     # Gravity geometry (all mm, page top-left origin; float = rule_y - x_baseline_y)
@@ -68,7 +69,7 @@ class DocumentBlock(BaseModel):
 
     @property
     def crop_url(self) -> str:
-        return f"/api/pipeline/pages/{self.page_index}/blocks/{self.id}/crop"
+        return f"/api/ocr/blocks/{self.id}/crop?page_index={self.page_index}"
 
     @classmethod
     def from_analysis_block(

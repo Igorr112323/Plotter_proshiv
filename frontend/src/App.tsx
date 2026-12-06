@@ -7,26 +7,30 @@ import { EditorView } from './views/EditorView';
 import { HandwritingView } from './views/HandwritingView';
 import { PlotterView } from './views/PlotterView';
 import { useAppStore } from './store/useAppStore';
+import { usePipelineStore } from './store/usePipelineStore';
 import { useHotkeys } from './lib/useHotkeys';
 
 export default function App() {
   const activeTab = useAppStore((s) => s.activeTab);
   const backendStatus = useAppStore((s) => s.backendStatus);
   const bootstrap = useAppStore((s) => s.bootstrap);
+  const initPipeline = usePipelineStore((s) => s.init);
   useHotkeys();
 
   useEffect(() => {
-    void bootstrap();
-  }, [bootstrap]);
+    void bootstrap().finally(() => initPipeline());
+  }, [bootstrap, initPipeline]);
 
   // Light retry when backend is still warming up (e.g. pywebview cold start).
   useEffect(() => {
     if (backendStatus !== 'offline') return;
     const timer = setInterval(() => {
-      if (useAppStore.getState().backendStatus === 'offline') void bootstrap();
+      if (useAppStore.getState().backendStatus === 'offline') {
+        void bootstrap().finally(() => initPipeline());
+      }
     }, 5000);
     return () => clearInterval(timer);
-  }, [backendStatus, bootstrap]);
+  }, [backendStatus, bootstrap, initPipeline]);
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-app text-primary">

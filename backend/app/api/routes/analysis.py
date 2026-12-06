@@ -21,7 +21,7 @@ def _run_current_analysis(options: AnalysisOptions) -> DocumentAnalysis:
     blank_path = docs.get_pdf_path(current.blank.document_id) if current.blank else None
     filled_path = docs.get_pdf_path(current.filled.document_id) if current.filled else None
     try:
-        return analyze_documents(
+        result = analyze_documents(
             blank_path,
             filled_path,
             blank_document_id=current.blank.document_id if current.blank else None,
@@ -30,6 +30,19 @@ def _run_current_analysis(options: AnalysisOptions) -> DocumentAnalysis:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # Re-map already-built pipeline pages onto fresh geometry (user edits preserved by geo key)
+    from backend.app.services.baseline_gravity.engine import get_pipeline_engine
+    from backend.app.services.baseline_gravity.store import get_pipeline_store
+
+    engine = get_pipeline_engine()
+    for p in get_pipeline_store().list_pages():
+        if 0 <= p < len(result.pages):
+            try:
+                engine.build_fresh_page(p)
+                engine.rebuild_page(p)
+            except (ValueError, IndexError):
+                continue
+    return result
 
 
 @router.post("/run", response_model=DocumentAnalysis)

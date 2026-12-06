@@ -1,11 +1,14 @@
-import { Monitor, Moon, RotateCcw, Sun } from 'lucide-react';
+import { useState } from 'react';
+import { Monitor, Moon, RotateCcw, ScanText, SlidersHorizontal, Sun } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import type { ThemeMode } from '../../lib/types';
 import { Modal } from '../ui/Modal';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Slider } from '../ui/Slider';
+import { OcrSettingsPanel } from './OcrSettingsPanel';
 
 export function SettingsModal() {
+  const [tab, setTab] = useState<'general' | 'ocr'>('general');
   const open = useAppStore((s) => s.settingsOpen);
   const setOpen = useAppStore((s) => s.setSettingsOpen);
   const settings = useAppStore((s) => s.settings);
@@ -23,17 +26,24 @@ export function SettingsModal() {
       open={open}
       onClose={() => setOpen(false)}
       title="Настройки"
-      subtitle="Внешний вид, безопасная зона стола и сведения о ядре"
+      subtitle="Внешний вид, безопасная зона стола, распознавание рукописи и сведения о ядре"
+      widthClass="max-w-[600px]"
       footer={
         <>
-          <button
-            type="button"
-            onClick={() => void resetSettings()}
-            className="inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-[12.5px] text-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-primary"
-          >
-            <RotateCcw size={14} strokeWidth={1.7} />
-            Сбросить настройки
-          </button>
+          {tab === 'general' ? (
+            <button
+              type="button"
+              onClick={() => void resetSettings()}
+              className="inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-[12.5px] text-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-primary"
+            >
+              <RotateCcw size={14} strokeWidth={1.7} />
+              Сбросить настройки
+            </button>
+          ) : (
+            <span className="text-[11.5px] text-secondary">
+              Ручные правки блоков не перезаписываются OCR без подтверждения
+            </span>
+          )}
           <button
             type="button"
             onClick={() => setOpen(false)}
@@ -44,6 +54,21 @@ export function SettingsModal() {
         </>
       }
     >
+      <SegmentedControl
+        size="sm"
+        ariaLabel="Раздел настроек"
+        className="mb-4 w-full [&>button]:flex-1"
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: 'general', label: 'Общие', icon: SlidersHorizontal },
+          { value: 'ocr', label: 'Распознавание (OCR)', icon: ScanText },
+        ]}
+      />
+      {tab === 'ocr' ? (
+        <OcrSettingsPanel />
+      ) : (
+        <>
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-4">
           <div>
@@ -137,6 +162,8 @@ export function SettingsModal() {
           )}
         </div>
       </section>
+        </>
+      )}
     </Modal>
   );
 }

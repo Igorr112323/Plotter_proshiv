@@ -1,6 +1,7 @@
 import type {
   AnalysisOptions,
   AppSettings,
+  BlockPatchRequest,
   CommitProfileRequest,
   CurrentDocuments,
   DemoSheetRequest,
@@ -8,12 +9,20 @@ import type {
   DemoStatePatch,
   DocumentAnalysis,
   DocumentInfo,
+  DocumentPagePipeline,
   DocumentRole,
   GenerateProfileRequest,
   GenerateProfileResponse,
   HandwritingProfile,
   HandwritingStateResponse,
   HealthResponse,
+  OcrPresetsResponse,
+  OcrRunRequest,
+  OcrRunResponse,
+  OcrSettingsPublic,
+  OcrSettingsUpdate,
+  OcrTestRequest,
+  OcrTestResponse,
   OpenProjectResponse,
   ProfileBackup,
   ProfileListResponse,
@@ -194,6 +203,49 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(backup),
     }),
+  // --- Stage 4: OCR/HTR & unified page pipeline ---
+  getOcrSettings: () => request<OcrSettingsPublic>('/api/ocr/settings'),
+  updateOcrSettings: (patch: OcrSettingsUpdate) =>
+    request<OcrSettingsPublic>('/api/ocr/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  getOcrPresets: () => request<OcrPresetsResponse>('/api/ocr/presets'),
+  testOcrConnection: (req: OcrTestRequest) =>
+    request<OcrTestResponse>('/api/ocr/test', { method: 'POST', body: JSON.stringify(req) }),
+  runOcr: (req: OcrRunRequest) =>
+    request<OcrRunResponse>('/api/ocr/run', { method: 'POST', body: JSON.stringify(req) }),
+  cancelOcr: () =>
+    request<{ cancelled: boolean; message: string }>('/api/ocr/cancel', { method: 'POST' }),
+  clearOcrCache: () =>
+    request<{ removed: number; cached_entries: number }>('/api/ocr/cache', { method: 'DELETE' }),
+  blockCropUrl: (pageIndex: number, blockId: string, padMm?: number) => {
+    const params = new URLSearchParams({ page_index: String(pageIndex) });
+    if (padMm !== undefined) params.set('pad_mm', String(padMm));
+    return `/api/ocr/blocks/${encodeURIComponent(blockId)}/crop?${params.toString()}`;
+  },
+  buildPipeline: (req: { page_index?: number; run_ocr?: boolean; force?: boolean } = {}) =>
+    request<DocumentPagePipeline>('/api/pipeline/build', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+  getPipelinePage: (pageIndex: number, create = true) =>
+    request<DocumentPagePipeline>(
+      `/api/pipeline/pages/${pageIndex}?create=${create}`,
+    ),
+  patchPipelineBlock: (pageIndex: number, blockId: string, patch: BlockPatchRequest) =>
+    request<DocumentPagePipeline>(
+      `/api/pipeline/pages/${pageIndex}/blocks/${encodeURIComponent(blockId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+    ),
+  rebuildPipelinePage: (pageIndex: number) =>
+    request<DocumentPagePipeline>(`/api/pipeline/pages/${pageIndex}/rebuild`, { method: 'POST' }),
+  resetPipelinePage: (pageIndex: number, force = false) =>
+    request<DocumentPagePipeline>(`/api/pipeline/pages/${pageIndex}/reset`, {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+    }),
+
   async downloadHandwritingBackup(): Promise<void> {
     const response = await fetch('/api/handwriting/backup?download=true');
     if (!response.ok) await parseError(response);

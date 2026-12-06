@@ -75,6 +75,7 @@ class HandwritingStateResponse(BaseModel):
 class DemoStatePatch(BaseModel):
     model_config = {"extra": "forbid"}
 
+    active_profile_id: str | None = None
     demo_enabled: bool | None = None
     use_pipeline: bool | None = None
     include_table: bool | None = None
@@ -124,6 +125,15 @@ async def get_state(ensure_profile: Annotated[bool, Query()] = False) -> Handwri
 @router.patch("/state", response_model=HandwritingStateResponse)
 async def patch_state(patch: DemoStatePatch) -> HandwritingStateResponse:
     session = get_handwriting_session()
+    if patch.active_profile_id is not None:
+        try:
+            activate_profile(patch.active_profile_id, commit=False)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Почерк не найден") from exc
+        if session.use_pipeline:
+            from backend.app.services.baseline_gravity.engine import rebuild_existing_pipeline_pages
+
+            rebuild_existing_pipeline_pages()
     if patch.demo_enabled is not None:
         session.demo_enabled = patch.demo_enabled
         if patch.demo_enabled:

@@ -541,6 +541,8 @@ class PagePipelineEngine:
             b.overflow_warning = False
             b.collision_warning = False
             b.applied_squeeze = 1.0
+            if b.source_mode != "synthesize":
+                b.rendered_text = ""
             if b.source_mode != "skip":
                 b.rendered_with_profile_id = (
                     profile.id if (profile and b.source_mode == "synthesize") else None
@@ -594,6 +596,7 @@ class PagePipelineEngine:
             if not joined:
                 for b in flow_blocks:
                     b.strokes_mm = []
+                    b.rendered_text = ""
             else:
                 words, space_w = synth.measure_words_mm(
                     profile, joined, page_index=page.page_index, seed_salt=seed_salt
@@ -608,6 +611,7 @@ class PagePipelineEngine:
                     _ln, x_start, x_end, avail = slot_meta[b.id]
                     if not queue:
                         b.strokes_mm = []
+                        b.rendered_text = ""
                         continue
                     if slot_idx == n_slots - 1:
                         take = len(queue)
@@ -668,8 +672,10 @@ class PagePipelineEngine:
                             take += 1
                             res = wider
                     consumed = min(take, len(queue))
+                    consumed_words = queue[:consumed]
                     queue = queue[consumed:]
                     b.strokes_mm = res.strokes_mm
+                    b.rendered_text = res.lines[0].text if res.lines else " ".join(consumed_words)
                     b.computed_x_height_mm = profile.style.x_height_mm
                     if res.lines:
                         b.applied_squeeze = res.lines[0].applied_squeeze
@@ -690,6 +696,7 @@ class PagePipelineEngine:
                 txt = b.text.strip()
                 if not txt:
                     b.strokes_mm = []
+                    b.rendered_text = ""
                     continue
                 res = synth.render(
                     profile,
@@ -727,6 +734,7 @@ class PagePipelineEngine:
                         seed_salt=seed_salt + (b.row_in_section or 0) * 17,
                     )
                 b.strokes_mm = res.strokes_mm
+                b.rendered_text = res.lines[0].text if res.lines else ""
                 b.computed_x_height_mm = profile.style.x_height_mm
                 if res.lines:
                     b.applied_squeeze = res.lines[0].applied_squeeze
@@ -973,6 +981,7 @@ class PagePipelineEngine:
                 if table_profile is None:
                     continue
                 b.rendered_with_profile_id = table_profile.id
+                b.rendered_text = b.text
                 b.computed_x_height_mm = table_profile.style.x_height_mm
                 all_strokes: list[list[Point2]] = []
                 row_strokes: list[list[list[Point2]]] = []
@@ -1141,6 +1150,7 @@ class PagePipelineEngine:
                 b.strokes_mm = []
                 continue
             b.rendered_with_profile_id = profile.id
+            b.rendered_text = txt
             lbl_profile = profile.model_copy(
                 update={
                     "style": profile.style.model_copy(

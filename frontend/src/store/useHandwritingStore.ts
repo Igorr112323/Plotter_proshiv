@@ -53,6 +53,20 @@ let renderSeq = 0;
 let sheetSeq = 0;
 let saveSeq = 0;
 let appUnsubscribe: (() => void) | null = null;
+let pipelineRebuildTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Re-render real document blocks with the updated active profile when pipeline mode is on. */
+function schedulePipelineRebuild(delay = 220): void {
+  if (pipelineRebuildTimer) clearTimeout(pipelineRebuildTimer);
+  pipelineRebuildTimer = setTimeout(() => {
+    pipelineRebuildTimer = null;
+    const st = useHandwritingStore.getState().state;
+    if (!st?.use_pipeline || st.demo_enabled) return;
+    void import('./usePipelineStore').then((m) => {
+      if (m.usePipelineStore.getState().page) void m.usePipelineStore.getState().rebuild();
+    });
+  }, delay);
+}
 
 interface HandwritingStore {
   initialized: boolean;
@@ -282,14 +296,24 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
     selectProfile: async (id) => {
       if (!id) return;
       if (get().dirty) await get().saveDraft();
-      const existing = get().profiles.find((p) => p.id === id) ?? null;
-      if (existing) {
-        adoptProfile(existing);
-        return;
-      }
       try {
-        const profile = await api.getHandwritingProfile(id);
+        const profile =
+          get().profiles.find((p) => p.id === id) ?? (await api.getHandwritingProfile(id));
         adoptProfile(profile);
+        // Activate on backend too so demo sheets, pipeline rebuilds and SVG export use this hand
+        const nextState = await api.patchHandwritingState({ active_profile_id: id });
+        set((s) => ({
+          state: {
+            ...nextState,
+            active_profile: s.dirty ? s.draft : (nextState.active_profile ?? profile),
+          },
+        }));
+        if (nextState.demo_enabled) {
+          await get().renderSheetById();
+        } else if (nextState.use_pipeline) {
+          const { usePipelineStore } = await import('./usePipelineStore');
+          await usePipelineStore.getState().reloadPage();
+        }
       } catch (err) {
         useAppStore.getState().pushToast(errorText(err), 'error');
       }
@@ -314,6 +338,7 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
         adoptProfile(resp.profile);
         void get().loadProfiles();
         scheduleSheet(120);
+        schedulePipelineRebuild(160);
         return resp.profile;
       } catch (err) {
         useAppStore.getState().pushToast(errorText(err), 'error');
@@ -513,6 +538,7 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
           });
           if (get().dirty) schedulePersist(500);
           else if (get().state?.demo_enabled) scheduleSheet(120);
+          if (!get().dirty) schedulePipelineRebuild(220);
           void get().loadProfiles();
         } else {
           set({ saving: false });
@@ -560,7 +586,20 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
       const keys = Object.keys(patch);
       if (keys.length === 1 && keys[0] === 'float_above_line_mm' && patch.float_above_line_mm !== undefined) {
         const val = patch.float_above_line_mm;
-        set((s) => (s.state ? { state: { ...s.state, float_above_line_mm: val } } : s));
+        useAppStore.getState().patchGravity({ baseline_offset_mm: val }, { history: false });
+        set((s) =>
+          s.state
+            ? {
+                state: {
+                  ...s.state,
+                  float_above_line_mm: val,
+                  gravity: s.state.gravity
+                    ? { ...s.state.gravity, baseline_offset_mm: val }
+                    : s.state.gravity,
+                },
+              }
+            : s,
+        );
         if (demoSyncTimer) clearTimeout(demoSyncTimer);
         demoSyncTimer = setTimeout(() => {
           demoSyncTimer = null;
@@ -603,6 +642,36 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
           pages_count: (app.blank ?? app.filled)?.page_count ?? 1,
           action: 'apply',
         });
+        if (app.analysis) {
+          // Stage 4: real analysed document — render OCR/edited blocks onto printed rules
+          const state = await api.patchHandwritingState({
+            demo_enabled: false,
+            use_pipeline: true,
+            project_name: app.projectName,
+          });
+          set((s) => ({
+            draft: structuredClone(committed),
+            selectedProfileId: committed.id,
+            dirty: false,
+            profiles: upsertProfile(s.profiles, committed),
+            state: {
+              ...state,
+              demo_enabled: false,
+              use_pipeline: true,
+              active_profile_id: committed.id,
+              active_profile: committed,
+            },
+          }));
+          const { usePipelineStore } = await import('./usePipelineStore');
+          await usePipelineStore.getState().ensurePage(app.activePage, { autoOcr: true, force: true });
+          await usePipelineStore.getState().rebuild();
+          await get().loadProfiles();
+          app.pushToast(
+            `Почерк «${committed.name}» применён к странице ${app.activePage + 1} документа`,
+            'success',
+          );
+          return;
+        }
         await api.patchHandwritingState({ demo_enabled: true, project_name: app.projectName });
         set((s) => ({
           draft: structuredClone(committed),

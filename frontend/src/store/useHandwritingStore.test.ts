@@ -7,7 +7,10 @@ import {
   makeRenderResponse,
   makeSheetResponse,
 } from '../test/fixtures/handwritingFixtures';
-import type { ProfilePatchRequest } from '../lib/types';
+import { DEFAULT_GRAVITY, type ProfilePatchRequest } from '../lib/types';
+import { krnAnalysisFixture } from '../test/fixtures/krnAnalysis';
+import { makePipelinePage } from '../test/fixtures/pipelineFixtures';
+import { usePipelineStore } from './usePipelineStore';
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -24,6 +27,9 @@ const { apiMock } = vi.hoisted(() => ({
     getHandwritingUsage: vi.fn().mockResolvedValue([]),
     renderHandwritingText: vi.fn(),
     previewDemoSheet: vi.fn(),
+    buildPipeline: vi.fn(),
+    getPipelinePage: vi.fn(),
+    rebuildPipelinePage: vi.fn(),
     restoreHandwritingBackup: vi.fn(),
     downloadHandwritingBackup: vi.fn().mockResolvedValue(undefined),
   },
@@ -66,7 +72,14 @@ describe('useHandwritingStore (Stage 3)', () => {
       },
     );
 
-    useAppStore.setState({ projectName: 'КРН лабораторная 2', toasts: [] });
+    useAppStore.setState({
+      projectName: 'КРН лабораторная 2',
+      toasts: [],
+      analysis: null,
+      activePage: 0,
+      settings: { ...useAppStore.getState().settings, gravity: { ...DEFAULT_GRAVITY } },
+    });
+    usePipelineStore.setState({ page: null, ocrSettings: null, autoRanKey: null });
     useHandwritingStore.setState({
       initialized: true,
       loading: false,
@@ -198,5 +211,62 @@ describe('useHandwritingStore (Stage 3)', () => {
       true,
     );
     expect(apiMock.generateHandwritingProfile).not.toHaveBeenCalled();
+  });
+it('bridges legacy patchDemo float_above_line_mm into unified settings.gravity', async () => {
+    await useHandwritingStore.getState().patchDemo({ float_above_line_mm: 0.35 });
+    expect(useAppStore.getState().settings.gravity.baseline_offset_mm).toBe(0.35);
+    expect(useHandwritingStore.getState().state?.float_above_line_mm).toBe(0.35);
+  });
+
+  it('applyToSheet with analysed document activates pipeline mode instead of demo sheet', async () => {
+    const committed = makeProfile({ id: 'prof-1', status: 'committed', uniqueness_score: 100 });
+    apiMock.commitHandwritingProfile.mockResolvedValue(committed);
+    useAppStore.setState({ analysis: krnAnalysisFixture });
+    useHandwritingStore.setState({
+      state: makeHwState({ demo_enabled: true, use_pipeline: false }),
+    });
+    const built = makePipelinePage();
+    apiMock.buildPipeline.mockResolvedValue(built);
+    apiMock.getPipelinePage.mockResolvedValue(built);
+    apiMock.rebuildPipelinePage.mockResolvedValue({ ...built, revision: 2 });
+
+    await useHandwritingStore.getState().applyToSheet();
+
+    expect(apiMock.patchHandwritingState).toHaveBeenCalledWith({
+      demo_enabled: false,
+      use_pipeline: true,
+      project_name: 'КРН лабораторная 2',
+    });
+    expect(apiMock.previewDemoSheet).not.toHaveBeenCalled();
+    expect(apiMock.buildPipeline).toHaveBeenCalledWith({
+      page_index: 0,
+      run_ocr: false,
+      force: true,
+    });
+    expect(apiMock.rebuildPipelinePage).toHaveBeenCalledWith(0);
+    expect(useHandwritingStore.getState().state?.use_pipeline).toBe(true);
+    expect(useHandwritingStore.getState().state?.demo_enabled).toBe(false);
+    expect(usePipelineStore.getState().page?.revision).toBe(2);
+  });
+it('selectProfile activates profile on backend and reloads pipeline page when use_pipeline is on', async () => {
+    const other = makeProfile({ id: 'prof-2', name: 'Почерк №2' });
+    useHandwritingStore.setState({
+      profiles: [...useHandwritingStore.getState().profiles, other],
+      state: makeHwState({ demo_enabled: false, use_pipeline: true }),
+    });
+    apiMock.patchHandwritingState.mockImplementation(async (patch) => ({
+      ...makeHwState({ demo_enabled: false, use_pipeline: true }),
+      ...patch,
+      active_profile: other,
+    }));
+    const rebuilt = makePipelinePage({ revision: 4 });
+    usePipelineStore.setState({ page: makePipelinePage() });
+    apiMock.getPipelinePage.mockResolvedValue(rebuilt);
+
+    await useHandwritingStore.getState().selectProfile('prof-2');
+
+    expect(apiMock.patchHandwritingState).toHaveBeenCalledWith({ active_profile_id: 'prof-2' });
+    expect(useHandwritingStore.getState().state?.active_profile_id).toBe('prof-2');
+    expect(usePipelineStore.getState().page?.revision).toBe(4);
   });
 });

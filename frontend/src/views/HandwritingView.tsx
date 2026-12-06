@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { GravityInspector } from '../components/layout/GravityInspector';
 import { useHandwritingStore, type ProfileFilter } from '../store/useHandwritingStore';
 import { INK_PRESETS } from '../lib/ink';
 import {
@@ -199,7 +200,7 @@ function LivePreviewCard({ profile }: { profile: HandwritingProfile }) {
   const setPreviewText = useHandwritingStore((s) => s.setPreviewText);
   const livePreview = useHandwritingStore((s) => s.livePreview);
   const previewLoading = useHandwritingStore((s) => s.previewLoading);
-  const floatAbove = useHandwritingStore((s) => s.state?.float_above_line_mm ?? 1.15);
+  const floatAbove = useAppStore((s) => s.settings.gravity.baseline_offset_mm);
   const applyToSheet = useHandwritingStore((s) => s.applyToSheet);
   const patchDemo = useHandwritingStore((s) => s.patchDemo);
   const inkPreset = useAppStore((s) => s.settings.ink_preset);
@@ -947,8 +948,17 @@ export function HandwritingView() {
             )}
           </div>
 
-          {/* Right: Style sliders & allographs */}
-          <div className="min-w-0">{draft ? <StyleControls profile={draft} /> : null}</div>
+          {/* Right: Document gravity + Style sliders & allographs */}
+          <div className="flex min-w-0 flex-col gap-4">
+            <div data-testid="hw-gravity-card" className="rounded-card border border-hairline bg-surface p-4 shadow-card">
+              <h3 className="mb-1 text-[13.5px] font-semibold text-primary">Посадка на документ</h3>
+              <p className="mb-1 text-[11.5px] leading-snug text-secondary">
+                Единая настройка с редактором: по умолчанию +0,15 мм над линейкой и автоподбор x-height.
+              </p>
+              <GravityInspector compact />
+            </div>
+            {draft ? <StyleControls profile={draft} /> : null}
+          </div>
         </div>
       </div>
     </div>

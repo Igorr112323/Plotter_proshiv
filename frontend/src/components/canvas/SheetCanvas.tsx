@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   AlertTriangle,
   Columns2,
+  FilePenLine,
   Hand,
   Loader2,
   Maximize2,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { useHandwritingStore } from '../../store/useHandwritingStore';
+import { blockNeedsReview, usePipelineStore } from '../../store/usePipelineStore';
 import { CSS_PX_PER_MM, clamp, formatMm } from '../../lib/units';
 import { INK_PRESETS } from '../../lib/ink';
 import { BLOCK_KIND_META } from '../../lib/blockMeta';
@@ -92,7 +94,14 @@ export function SheetCanvas() {
 
   const demoEnabled = useHandwritingStore((s) => s.state?.demo_enabled ?? false);
   const includeTable = useHandwritingStore((s) => s.state?.include_table ?? true);
-  const floatAboveLine = useHandwritingStore((s) => s.state?.float_above_line_mm ?? 1.15);
+  const gravityOffset = useAppStore((s) => s.settings.gravity.baseline_offset_mm);
+  const gravityEnabled = useAppStore((s) => s.settings.gravity.enabled);
+  const pipelinePage = usePipelineStore((s) => s.page);
+  const pipelineLoading = usePipelineStore((s) => s.loading);
+  const pipelineRebuilding = usePipelineStore((s) => s.rebuilding);
+  const setProofreadOpen = usePipelineStore((s) => s.setProofreadOpen);
+  const rebuildPipeline = usePipelineStore((s) => s.rebuild);
+  const usePipelineFlag = useHandwritingStore((s) => s.state?.use_pipeline ?? false);
   const hwActiveProfile = useHandwritingStore((s) => s.state?.active_profile ?? null);
   const sheetPreview = useHandwritingStore((s) => s.sheetPreview);
   const sheetLoading = useHandwritingStore((s) => s.sheetLoading);
@@ -174,25 +183,48 @@ export function SheetCanvas() {
     () => analysisPage?.blocks.filter((b) => b.kind === 'callout_drawing' && b.strokes_mm.length > 0) ?? [],
     [analysisPage],
   );
-  const selectedBlock = useMemo(
+  const activePipeline =
+    usePipelineFlag && !demoEnabled && pipelinePage && pipelinePage.page_index === activePage
+      ? pipelinePage
+      : null;
+  const pipelineBlocks = useMemo(() => activePipeline?.blocks ?? [], [activePipeline]);
+  const pipelineChains = useMemo(
+    () =>
+      pipelineBlocks
+        .filter((b) => b.source_mode !== 'skip')
+        .flatMap((b) => b.strokes_mm),
+    [pipelineBlocks],
+  );
+  const pipelinePaths = useMemo(
+    () => pipelineChains.map((pts) => polylineToPath(pts)),
+    [pipelineChains],
+  );
+  const selectedPipelineBlock = useMemo(
+    () => pipelineBlocks.find((b) => b.id === selectedBlockId) ?? null,
+    [pipelineBlocks, selectedBlockId],
+  );
+  const selectedStage2Block = useMemo(
     () => analysisPage?.blocks.find((b) => b.id === selectedBlockId) ?? null,
     [analysisPage, selectedBlockId],
   );
+  const selectedBlock = selectedPipelineBlock ?? selectedStage2Block;
   const activeSheetPreview =
     demoEnabled && sheetPreview && sheetPreview.page_index === activePage ? sheetPreview : null;
   const demoChains = useMemo(() => activeSheetPreview?.strokes_mm ?? [], [activeSheetPreview]);
   const demoPaths = useMemo(() => demoChains.map((pts) => polylineToPath(pts)), [demoChains]);
   const showInkLayer = layers.handwriting.visible;
   const trajectoryChains = useMemo(
-    () =>
-      showInkLayer
-        ? [
-            ...demoChains,
-            ...(showVectorCallouts ? calloutBlocks.flatMap((b) => b.strokes_mm) : []),
-            ...pageStrokes.map((s) => s.points),
-          ]
-        : [],
-    [showInkLayer, demoChains, showVectorCallouts, calloutBlocks, pageStrokes],
+    () => {
+      if (!showInkLayer) return [];
+      const callouts = activePipeline || !showVectorCallouts ? [] : calloutBlocks;
+      return [
+        ...pipelineChains,
+        ...demoChains,
+        ...callouts.flatMap((b) => b.strokes_mm),
+        ...pageStrokes.map((s) => s.points),
+      ];
+    },
+    [showInkLayer, activePipeline, showVectorCallouts, calloutBlocks, pipelineChains, demoChains, pageStrokes],
   );
   const penUpSegments = useMemo(
     () =>
@@ -641,10 +673,13 @@ export function SheetCanvas() {
               strokeLinecap="round"
               strokeLinejoin="round"
             >
+              {pipelinePaths.map((d, i) => (
+                <path key={`pipe-${i}`} d={d} data-pipeline-stroke={i} />
+              ))}
               {demoPaths.map((d, i) => (
                 <path key={`demo-${i}`} d={d} data-demo-stroke={i} />
               ))}
-              {showVectorCallouts &&
+              {!activePipeline && showVectorCallouts &&
                 calloutBlocks.map((blk) =>
                   blk.strokes_mm.map((poly, i) => (
                     <path
@@ -711,14 +746,18 @@ export function SheetCanvas() {
             </g>
           )}
 
-          {/* Layer 7: Interactive classified block frames */}
-          {analysisPage && layers.blocks.visible && !holdingOriginal && activeTool !== 'exclude' && (
+          {/* Layer 7: Interactive classified block frames (Stage 4 pipeline or Stage 2 fallback) */}
+          {(activePipeline || analysisPage) && layers.blocks.visible && !holdingOriginal && activeTool !== 'exclude' && (
             <g id="layer-blocks" opacity={layers.blocks.opacity}>
-              {analysisPage.blocks.map((blk) => {
+              {(activePipeline ? pipelineBlocks : (analysisPage?.blocks ?? [])).map((blk) => {
                 const [x0, y0, x1, y1] = blk.bbox_mm;
                 const meta = BLOCK_KIND_META[blk.kind];
                 const selected = blk.id === selectedBlockId;
                 const dimOthers = selectedBlockId !== null && !selected;
+                const pipeWarn =
+                  'overflow_warning' in blk && (blk.overflow_warning || blk.collision_warning);
+                const frameColor = pipeWarn ? '#FF9500' : meta.color;
+                const dashed = 'source_mode' in blk && blk.source_mode === 'skip';
                 return (
                   <rect
                     key={blk.id}
@@ -728,11 +767,12 @@ export function SheetCanvas() {
                     width={x1 - x0 + 0.6}
                     height={y1 - y0 + 0.6}
                     rx={0.45}
-                    fill={meta.color}
-                    fillOpacity={selected ? 0.14 : 0.04}
-                    stroke={meta.color}
-                    strokeOpacity={dimOthers ? 0.25 : selected ? 1 : 0.65}
-                    strokeWidth={hairlineMm * (selected ? 2 : 1.1)}
+                    fill={frameColor}
+                    fillOpacity={selected ? 0.14 : pipeWarn ? 0.08 : 0.04}
+                    stroke={frameColor}
+                    strokeOpacity={dimOthers ? 0.25 : selected ? 1 : pipeWarn ? 0.95 : 0.65}
+                    strokeDasharray={dashed ? `${1.2 / zoom} ${0.8 / zoom}` : undefined}
+                    strokeWidth={hairlineMm * (selected || pipeWarn ? 2 : 1.1)}
                     style={{
                       pointerEvents: activeTool === 'select' ? 'all' : 'none',
                       cursor: activeTool === 'select' ? 'pointer' : 'inherit',
@@ -756,19 +796,40 @@ export function SheetCanvas() {
           <div
             className="absolute z-20 flex -translate-y-full items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium text-white shadow-md"
             style={{
-              left: `${(selectedBlock.bbox_mm[0] / widthMm) * 100}%`,
-              top: `${Math.max(0, (selectedBlock.bbox_mm[1] - 0.8) / heightMm) * 100}%`,
-              background: BLOCK_KIND_META[selectedBlock.kind].color,
-              transform: selectedBlock.bbox_mm[1] < 9 ? 'translateY(10%)' : 'translateY(-100%)',
+              ...{
+                left: `${(selectedBlock.bbox_mm[0] / widthMm) * 100}%`,
+                top: `${Math.max(0, (selectedBlock.bbox_mm[1] - 0.8) / heightMm) * 100}%`,
+                transform: selectedBlock.bbox_mm[1] < 9 ? 'translateY(10%)' : 'translateY(-100%)',
+              },
+              background:
+                selectedPipelineBlock &&
+                (selectedPipelineBlock.overflow_warning || selectedPipelineBlock.collision_warning)
+                  ? '#FF9500'
+                  : BLOCK_KIND_META[selectedBlock.kind].color,
             }}
             onPointerDown={(e) => e.stopPropagation()}
           >
             <span>{BLOCK_KIND_META[selectedBlock.kind].label}</span>
-            {selectedBlock.float_above_baseline_mm !== null && selectedBlock.kind === 'lined_text' && (
-              <span className="tnum opacity-90">
-                +{selectedBlock.float_above_baseline_mm.toFixed(2)} мм над линией
-              </span>
-            )}
+            {selectedPipelineBlock
+              ? selectedPipelineBlock.target_baseline_mm !== null &&
+                selectedPipelineBlock.rule_y_mm !== null && (
+                  <span className="tnum opacity-95">
+                    {selectedPipelineBlock.rule_y_mm - selectedPipelineBlock.target_baseline_mm >= 0 ? '+' : ''}
+                    {(selectedPipelineBlock.rule_y_mm - selectedPipelineBlock.target_baseline_mm).toFixed(2)} мм ·{' '}
+                    {selectedPipelineBlock.source_mode === 'vectorize'
+                      ? 'оригинал'
+                      : selectedPipelineBlock.source_mode === 'skip'
+                        ? 'скрыт'
+                        : 'синтез'}
+                  </span>
+                )
+              : 'float_above_baseline_mm' in selectedBlock &&
+                selectedBlock.float_above_baseline_mm !== null &&
+                selectedBlock.kind === 'lined_text' && (
+                  <span className="tnum opacity-90">
+                    +{selectedBlock.float_above_baseline_mm.toFixed(2)} мм над линией
+                  </span>
+                )}
             <button
               type="button"
               aria-label="Снять выделение блока"
@@ -821,6 +882,59 @@ export function SheetCanvas() {
         </div>
       )}
 
+      {/* Bottom-left: Stage 4 document pipeline status & proofreading entry */}
+      {activePipeline && (
+        <div
+          data-testid="pipeline-canvas-panel"
+          className="glass absolute bottom-4 left-4 z-20 w-[244px] rounded-[14px] border border-hairline p-3 shadow-card"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-secondary">
+                Конвейер документа
+              </p>
+              <p className="tnum mt-0.5 text-[12px] font-semibold text-primary">
+                {activePipeline.blocks.length} блок. · отступ{' '}
+                {gravityEnabled ? `+${gravityOffset.toFixed(2)}` : 'исх.'} мм
+              </p>
+            </div>
+            {(pipelineLoading || pipelineRebuilding) && (
+              <Loader2 size={14} className="shrink-0 animate-spin-slow text-accent" />
+            )}
+          </div>
+          {(() => {
+            const review = activePipeline.blocks.filter(blockNeedsReview).length;
+            const warns = activePipeline.blocks.filter((b) => b.overflow_warning || b.collision_warning).length;
+            return (
+              <p className={cn('tnum mt-1 text-[11px]', warns > 0 ? 'text-warning' : 'text-secondary')}>
+                {review > 0 ? `Проверить: ${review} · ` : 'Вычитано · '}
+                {warns > 0 ? `⚠ предупреждений: ${warns}` : 'без коллизий'}
+              </p>
+            );
+          })()}
+          <div className="mt-2 flex gap-1.5">
+            <button
+              type="button"
+              onClick={() => setProofreadOpen(true)}
+              className="inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-[8px] bg-accent px-2 text-[11.5px] font-medium text-white transition-colors hover:bg-accent-hover"
+            >
+              <FilePenLine size={12} strokeWidth={1.9} />
+              Вычитка и OCR
+            </button>
+            <button
+              type="button"
+              disabled={pipelineRebuilding}
+              onClick={() => void rebuildPipeline()}
+              aria-label="Пересобрать страницу"
+              title="Пересчитать штрихи активным почерком"
+              className="inline-flex h-7 items-center justify-center rounded-[8px] border border-hairline bg-surface px-2 text-primary hover:bg-[var(--bg-hover)] disabled:opacity-60"
+            >
+              <RefreshCw size={12} className={pipelineRebuilding ? 'animate-spin-slow' : ''} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Bottom-left: synthesized KRN demo sheet controls */}
       {demoEnabled && (
         <div
@@ -849,23 +963,19 @@ export function SheetCanvas() {
               <X size={14} strokeWidth={1.9} />
             </button>
           </div>
-          <div className="mt-2 flex items-center justify-between gap-2 text-[11.5px]">
-            <span className="text-secondary">Над линией «___»</span>
-            <span className="tnum font-medium text-primary">+{floatAboveLine.toFixed(2)} мм</span>
-          </div>
-          <input
-            type="range"
-            aria-label="Подъём почерка над линией"
-            min={-0.3}
-            max={2.0}
-            step={0.05}
-            value={floatAboveLine}
-            onChange={(e) => void patchDemo({ float_above_line_mm: Number(e.target.value) })}
-            className="mac-slider mt-1"
-            style={
-              { '--fill': `${((floatAboveLine + 0.3) / 2.3) * 100}%` } as React.CSSProperties
-            }
-          />
+          <button
+            type="button"
+            onClick={() => {
+              if (!useAppStore.getState().inspectorOpen) useAppStore.getState().toggleInspector();
+            }}
+            className="mt-2 flex w-full items-center justify-between gap-2 rounded-[8px] border border-hairline bg-surface px-2 py-1 text-[11.5px] transition-colors hover:bg-[var(--bg-hover)]"
+            title="Отступ задаётся в едином инспекторе «Посадка на строку»"
+          >
+            <span className="text-secondary">Отступ от линейки</span>
+            <span className="tnum font-medium text-accent">
+              {gravityEnabled ? `${gravityOffset >= 0 ? '+' : ''}${gravityOffset.toFixed(2)} мм` : 'выкл.'}
+            </span>
+          </button>
           <div className="mt-2 flex items-center gap-1.5">
             <button
               type="button"

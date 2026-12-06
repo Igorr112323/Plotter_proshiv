@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { FileArchive, FileCode2, Loader2, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, FileArchive, FileCode2, Loader2, ShieldAlert } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { usePipelineStore } from '../../store/usePipelineStore';
+import { useHandwritingStore } from '../../store/useHandwritingStore';
 
 export function ExportMenu() {
   const open = useAppStore((s) => s.exportMenuOpen);
@@ -8,6 +10,22 @@ export function ExportMenu() {
   const exporting = useAppStore((s) => s.exporting);
   const saveProject = useAppStore((s) => s.saveProjectFile);
   const exportSvg = useAppStore((s) => s.exportSvg);
+  const analysis = useAppStore((s) => s.analysis);
+  const pipelinePage = usePipelineStore((s) => s.page);
+  const demoEnabled = useHandwritingStore((s) => s.state?.demo_enabled ?? false);
+  const pipelineWarnings =
+    pipelinePage && !demoEnabled
+      ? pipelinePage.blocks.filter((b) => b.overflow_warning || b.collision_warning).length
+      : 0;
+
+  const handleExportSvg = async (safeZone: boolean) => {
+    if (analysis && !demoEnabled) {
+      await usePipelineStore
+        .getState()
+        .ensurePage(useAppStore.getState().activePage, { autoOcr: false });
+    }
+    await exportSvg(safeZone);
+  };
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -39,7 +57,7 @@ export function ExportMenu() {
       <button
         type="button"
         disabled={exporting}
-        onClick={() => void exportSvg(false)}
+        onClick={() => void handleExportSvg(false)}
         className="flex w-full items-start gap-3 rounded-control px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
       >
         <FileCode2 size={17} strokeWidth={1.65} className="mt-0.5 shrink-0 text-accent" />
@@ -51,7 +69,7 @@ export function ExportMenu() {
       <button
         type="button"
         disabled={exporting}
-        onClick={() => void exportSvg(true)}
+        onClick={() => void handleExportSvg(true)}
         className="flex w-full items-start gap-3 rounded-control px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
       >
         <ShieldAlert size={17} strokeWidth={1.65} className="mt-0.5 shrink-0 text-warning" />
@@ -74,9 +92,18 @@ export function ExportMenu() {
         )}
         <span>
           <span className="block text-[13px] font-medium text-primary">Сохранить проект (.inkflow)</span>
-          <span className="block text-[11.5px] leading-snug text-secondary">ZIP с manifest, настройками и PDF</span>
+          <span className="block text-[11.5px] leading-snug text-secondary">Формат v2: manifest, гравитация, блоки OCR/правок и PDF</span>
         </span>
       </button>
+      {pipelineWarnings > 0 && (
+        <div data-testid="export-pipeline-warning" className="mx-1 mb-1 flex items-start gap-1.5 rounded-[8px] border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[11px] leading-snug text-warning">
+          <AlertTriangle size={13} strokeWidth={1.9} className="mt-px shrink-0" />
+          <span>
+            {pipelineWarnings} блок. с предупреждением (переполнение/касание). Проверьте «Вычитку и
+            OCR» перед печатью.
+          </span>
+        </div>
+      )}
       <div className="mt-1 px-2.5 pb-1.5 pt-1 text-[11px] leading-snug text-secondary">
         G-code, HPGL и PDF поверх бланка появятся вместе с оптимизатором маршрута на Этапе 7.
       </div>

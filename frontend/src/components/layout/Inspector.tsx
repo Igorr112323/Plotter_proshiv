@@ -5,9 +5,9 @@ import { PAGE_PRESETS } from '../../lib/units';
 import { INK_PRESETS } from '../../lib/ink';
 import type { InkPreset, PageFormat } from '../../lib/types';
 import { Slider } from '../ui/Slider';
-import { Toggle } from '../ui/Toggle';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { AnalysisInfoSection, SelectedBlockSection } from './AnalysisSections';
+import { GravityInspector } from './GravityInspector';
 import { cn } from '../../lib/utils';
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -16,46 +16,6 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-secondary">{title}</h2>
       {children}
     </section>
-  );
-}
-
-/** Live miniature showing how baseline_offset_mm & jitter place x-height vs descenders. */
-function BaselinePreview() {
-  const snap = useAppStore((s) => s.settings.snap_to_baseline);
-  const offset = useAppStore((s) => s.settings.baseline_offset_mm);
-  const jitter = useAppStore((s) => s.settings.baseline_jitter_mm);
-  const lineY = 44;
-  const baseY = snap ? lineY - offset * 8 : lineY - 11;
-  const wave = jitter * 10;
-
-  return (
-    <div className="mt-2 overflow-hidden rounded-[10px] border border-hairline bg-white">
-      <svg viewBox="0 0 240 64" className="block h-[64px] w-full">
-        <line x1={8} y1={lineY} x2={232} y2={lineY} stroke="#AEAEB2" strokeWidth={1} strokeDasharray="3 2" />
-        <text x={230} y={lineY - 4} textAnchor="end" fontSize={8} fill="#8E8E93">
-          печатная строка
-        </text>
-        <path
-          d={`M 14 ${baseY} Q 22 ${baseY - 20 + wave} 28 ${baseY} T 42 ${baseY - wave} Q 50 ${baseY - 18} 55 ${baseY} Q 58 ${baseY + 14} 52 ${baseY + 12} L 62 ${baseY + wave * 0.5} Q 70 ${baseY - 19} 76 ${baseY} T 92 ${baseY} Q 100 ${baseY - 18 - wave} 106 ${baseY} L 110 ${baseY + 13} Q 114 ${baseY + 16} 118 ${baseY} T 134 ${baseY - wave} Q 144 ${baseY - 20} 150 ${baseY} T 168 ${baseY} Q 178 ${baseY - 18} 186 ${baseY + wave} T 206 ${baseY} L 224 ${baseY - 2}`}
-          fill="none"
-          stroke="#1E3F99"
-          strokeWidth={1.7}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          opacity={0.9}
-        />
-        <line
-          x1={8}
-          y1={baseY}
-          x2={232}
-          y2={baseY}
-          stroke="#007AFF"
-          strokeWidth={0.6}
-          strokeDasharray="2 3"
-          opacity={0.5}
-        />
-      </svg>
-    </div>
   );
 }
 
@@ -282,51 +242,9 @@ export function Inspector() {
           />
         </Section>
 
-        {/* Baseline Gravity */}
-        <Section title="Посадка на строку">
-          <Toggle
-            id="toggle-snap"
-            label="Прижать к строчке"
-            checked={settings.snap_to_baseline}
-            onChange={(v) => patchSettings({ snap_to_baseline: v })}
-          />
-          <Slider
-            label="Отступ от нижней линии"
-            value={settings.baseline_offset_mm}
-            min={-0.5}
-            max={2.0}
-            step={0.05}
-            digits={2}
-            signed
-            disabled={!settings.snap_to_baseline}
-            onDragStart={beginTransient}
-            onDragEnd={endTransient}
-            onChange={(v) => update({ baseline_offset_mm: v })}
-            hint="По умолчанию +0,15 мм: хвосты р, у, д, ц, щ, ф уходят ниже линии"
-          />
-          <Slider
-            label="Живой дрейф строки"
-            value={settings.baseline_jitter_mm}
-            min={0}
-            max={0.4}
-            step={0.02}
-            digits={2}
-            unit="±мм"
-            disabled={!settings.snap_to_baseline}
-            onDragStart={beginTransient}
-            onDragEnd={endTransient}
-            onChange={(v) => update({ baseline_jitter_mm: v })}
-          />
-          <div className="mt-1.5">
-            <Toggle
-              id="toggle-autofit"
-              label="Автоподбор высоты"
-              description="Защита от слипания строк при шаге 5,68 мм"
-              checked={settings.auto_fit_line_height}
-              onChange={(v) => patchSettings({ auto_fit_line_height: v })}
-            />
-          </div>
-          <BaselinePreview />
+        {/* Baseline Gravity — unified Stage 4 config */}
+        <Section title="Посадка на строку (Gravity)">
+          <GravityInspector />
         </Section>
 
         {/* Ink */}

@@ -77,6 +77,18 @@ async def export_page_svg(
     page: Annotated[int, Query(ge=0)] = 0,
     include_safe_zone: Annotated[bool, Query()] = False,
 ) -> Response:
+    from backend.app.services.baseline_gravity.engine import get_pipeline_engine
+    from backend.app.services.handwriting.sheet_synthesis import get_handwriting_session
+    from backend.app.services.pdf_analyzer.store import get_analysis_store
+
+    analysis = get_analysis_store().get_current()
+    session = get_handwriting_session()
+    if analysis is not None and 0 <= page < len(analysis.pages) and not session.demo_enabled:
+        try:
+            get_pipeline_engine().ensure_page(page)
+            session.use_pipeline = True
+        except (ValueError, IndexError):
+            pass
     svg = build_sheet_svg(
         get_document_store().get_current(),
         page,

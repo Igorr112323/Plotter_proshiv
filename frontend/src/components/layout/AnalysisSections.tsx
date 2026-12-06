@@ -1,5 +1,17 @@
-import { Eraser, Image as ImageIcon, Loader2, RefreshCw, Route, ScanLine, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Eraser,
+  FilePenLine,
+  Image as ImageIcon,
+  Loader2,
+  RefreshCw,
+  Route,
+  ScanLine,
+  ScanText,
+  X,
+} from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { blockNeedsReview, usePipelineStore } from '../../store/usePipelineStore';
 import {
   ANALYSIS_MODE_META,
   BLOCK_KIND_META,
@@ -7,6 +19,7 @@ import {
   blockStrokeLengthMm,
 } from '../../lib/blockMeta';
 import { Toggle } from '../ui/Toggle';
+import { PipelineBlockEditor } from './PipelineBlockEditor';
 import { formatMm } from '../../lib/units';
 
 export function SelectedBlockSection() {
@@ -16,9 +29,63 @@ export function SelectedBlockSection() {
   const selectBlock = useAppStore((s) => s.selectBlock);
   const excludeBlock = useAppStore((s) => s.excludeBlock);
   const analyzing = useAppStore((s) => s.analyzing);
+  const pipelinePage = usePipelineStore((s) => s.page);
 
   const page = analysis?.pages[activePage] ?? analysis?.pages[0];
   const block = page?.blocks.find((b) => b.id === selectedBlockId);
+  const pipeBlock =
+    pipelinePage && pipelinePage.page_index === activePage
+      ? pipelinePage.blocks.find((b) => b.id === selectedBlockId)
+      : undefined;
+
+  if (pipeBlock) {
+    const meta = BLOCK_KIND_META[pipeBlock.kind];
+    const [x0, y0, x1, y1] = pipeBlock.bbox_mm;
+    const hasWarning = pipeBlock.overflow_warning || pipeBlock.collision_warning;
+    return (
+      <section data-testid="selected-block-panel" className="border-b border-hairline px-4 py-3.5">
+        <div className="mb-2 flex items-center justify-between">
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium text-white"
+            style={{ background: meta.color }}
+          >
+            {meta.label}
+            {pipeBlock.row_in_section !== null && pipeBlock.kind === 'lined_text'
+              ? ` · ${pipeBlock.row_in_section + 1}`
+              : ''}
+          </span>
+          <div className="flex items-center gap-1">
+            {hasWarning && <AlertTriangle size={14} className="text-warning" aria-label="Есть предупреждение" />}
+            <button
+              type="button"
+              aria-label="Снять выделение"
+              onClick={() => selectBlock(null)}
+              className="rounded p-0.5 text-secondary hover:bg-[var(--bg-hover)] hover:text-primary"
+            >
+              <X size={14} strokeWidth={1.8} />
+            </button>
+          </div>
+        </div>
+        <p className="tnum text-[11.5px] text-secondary">
+          X {formatMm(x0, 1)}, Y {formatMm(y0, 1)} мм · {formatMm(x1 - x0, 1)} × {formatMm(y1 - y0, 1)} мм
+          {pipeBlock.ink_area_mm2 <= 0 && ' · пустая строка раздела'}
+        </p>
+        <PipelineBlockEditor block={pipeBlock} />
+        {block && (
+          <button
+            type="button"
+            disabled={analyzing}
+            onClick={() => void excludeBlock(block.id)}
+            className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-control border border-hairline bg-surface py-1.5 text-[12px] font-medium text-secondary transition-colors hover:border-danger/30 hover:bg-danger/5 hover:text-danger disabled:opacity-50"
+          >
+            <Eraser size={13} strokeWidth={1.7} />
+            Исключить этот блок как лишний
+          </button>
+        )}
+      </section>
+    );
+  }
+
   if (!page || !block) return null;
 
   const meta = BLOCK_KIND_META[block.kind];
@@ -74,7 +141,7 @@ export function SelectedBlockSection() {
               </span>
             </div>
             <p className="mt-0.5 text-[11px] leading-snug text-secondary">
-              78-й перцентиль нижнего профиля без хвостов р, у, д. При перегенерации текст сядет на{' '}
+              X-baseline определяется модой нижнего профиля без выносных (р, у, д, ф). При пересборке текст сядет на{' '}
               {formatMm(targetLine?.y_bottom_mm ?? y1, 2)} мм.
             </p>
           </div>
@@ -130,6 +197,14 @@ export function AnalysisInfoSection() {
   const setShowVectorCallouts = useAppStore((s) => s.setShowVectorCallouts);
   const blank = useAppStore((s) => s.blank);
   const filled = useAppStore((s) => s.filled);
+  const pipelinePage = usePipelineStore((s) => s.page);
+  const pipelineLoading = usePipelineStore((s) => s.loading);
+  const runningOcr = usePipelineStore((s) => s.runningOcr);
+  const runOcr = usePipelineStore((s) => s.runOcr);
+  const cancelOcr = usePipelineStore((s) => s.cancelOcr);
+  const setProofreadOpen = usePipelineStore((s) => s.setProofreadOpen);
+  const proofreadOpen = usePipelineStore((s) => s.proofreadOpen);
+  const ocrProvider = usePipelineStore((s) => s.ocrSettings?.provider ?? 'manual_edit');
 
   if (!analysis) {
     if (!blank && !filled) return null;
@@ -228,6 +303,54 @@ export function AnalysisInfoSection() {
           onChange={setShowVectorCallouts}
         />
       </div>
+
+      {pipelinePage && pipelinePage.page_index === activePage && (
+        <div data-testid="pipeline-summary-card" className="mt-2 rounded-[10px] border border-accent/25 bg-accent-soft/30 p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12px] font-medium text-primary">Конвейер гравитации</span>
+            {pipelineLoading ? (
+              <Loader2 size={12} className="animate-spin-slow text-accent" />
+            ) : (
+              <span className="tnum text-[11px] text-secondary">{pipelinePage.blocks.length} блок.</span>
+            )}
+          </div>
+          <div className="tnum mt-1 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] text-secondary">
+            <span>Проверить: {pipelinePage.blocks.filter(blockNeedsReview).length}</span>
+            <span>Правки: {pipelinePage.blocks.filter((b) => b.is_user_edited).length}</span>
+            <span className={pipelinePage.blocks.some((b) => b.overflow_warning || b.collision_warning) ? 'font-medium text-warning' : 'text-success'}>
+              ⚠ {pipelinePage.blocks.filter((b) => b.overflow_warning || b.collision_warning).length}
+            </span>
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-1.5">
+            {runningOcr ? (
+              <button
+                type="button"
+                onClick={() => void cancelOcr()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-control border border-danger/30 bg-danger/5 py-1.5 text-[12px] font-medium text-danger"
+              >
+                Отмена OCR
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void runOcr()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-control bg-accent py-1.5 text-[12px] font-medium text-white hover:bg-accent-hover"
+              >
+                <ScanText size={13} strokeWidth={1.8} />
+                {ocrProvider === 'direct_vectorize' ? 'Векторизовать' : 'OCR страницы'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setProofreadOpen(!proofreadOpen)}
+              className="inline-flex items-center justify-center gap-1.5 rounded-control border border-hairline bg-surface py-1.5 text-[12px] font-medium text-primary hover:bg-[var(--bg-hover)]"
+            >
+              <FilePenLine size={13} strokeWidth={1.8} />
+              {proofreadOpen ? 'Скрыть вычитку' : 'Вычитка'}
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="mt-2 grid grid-cols-2 gap-1.5">
         <button

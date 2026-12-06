@@ -76,6 +76,9 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
     @application.exception_handler(404)
     async def not_found_handler(request: Request, exc: Exception) -> Response:
         if request.url.path.startswith("/api/"):
+            detail = getattr(exc, "detail", None)
+            if isinstance(detail, str) and detail and detail != "Not Found":
+                return JSONResponse(status_code=404, content={"detail": detail})
             return JSONResponse(status_code=404, content={"detail": "Маршрут API не найден"})
         index_file = dist / "index.html"
         if index_file.is_file():

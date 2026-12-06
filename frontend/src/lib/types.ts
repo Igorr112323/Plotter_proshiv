@@ -10,6 +10,54 @@ export interface PageFormat {
   name: string;
 }
 
+export type TableAlignMode = 'virtual_grid' | 'match_source_y' | 'bottom_gravity';
+export type AutoFitMode = 'section_flow' | 'per_line';
+export type SourceMode = 'synthesize' | 'vectorize' | 'skip';
+export type LabelRole = 'legend' | 'diagram';
+
+/** Stage 4 single source of truth for baseline placement (replaces split +1.15 mm demo float). */
+export interface BaselineGravityConfig {
+  enabled: boolean;
+  baseline_offset_mm: number;
+  baseline_jitter_mm: number;
+  auto_fit_height: boolean;
+  line_fill_ratio: number;
+  auto_squeeze_min: number;
+  deskew_line: boolean;
+  table_align_mode: TableAlignMode;
+  table_padding_mm: number;
+  table_sync_rows: boolean;
+}
+
+export const DEFAULT_GRAVITY: BaselineGravityConfig = {
+  enabled: true,
+  baseline_offset_mm: 0.15,
+  baseline_jitter_mm: 0.12,
+  auto_fit_height: true,
+  line_fill_ratio: 0.32,
+  auto_squeeze_min: 0.78,
+  deskew_line: false,
+  table_align_mode: 'virtual_grid',
+  table_padding_mm: 2.5,
+  table_sync_rows: true,
+};
+
+/** Mirrors backend ``fit_x_height_mm`` for live readout in the gravity inspector. */
+export function fitXHeightMm(
+  linePitchMm: number,
+  cfg: BaselineGravityConfig,
+  profileXHeightMm?: number,
+): number {
+  const pitch = Math.max(3.2, linePitchMm);
+  let target = pitch * cfg.line_fill_ratio;
+  if (!cfg.auto_fit_height && profileXHeightMm !== undefined) target = profileXHeightMm;
+  if (cfg.auto_fit_height) {
+    const bandCap = (pitch - 0.12) / 3.05;
+    target = Math.min(target, Math.max(1.35, bandCap));
+  }
+  return Math.max(1.1, Math.min(3.2, target));
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   page: PageFormat;
@@ -18,6 +66,8 @@ export interface AppSettings {
   margin_right_mm: number;
   margin_bottom_mm: number;
   ink_preset: InkPreset;
+  gravity: BaselineGravityConfig;
+  // Read-only legacy mirrors kept in sync with `gravity` by the backend
   snap_to_baseline: boolean;
   baseline_offset_mm: number;
   baseline_jitter_mm: number;
@@ -435,6 +485,7 @@ export interface SynthesizedLine {
   baseline_y_mm: number;
   bbox_mm: BBoxMm;
   stroke_indices: number[];
+  applied_squeeze?: number;
 }
 
 export interface RenderTextResponse {
@@ -444,6 +495,7 @@ export interface RenderTextResponse {
   svg: string;
   metrics: StrokeMetrics;
   missing_chars: string[];
+  truncated?: boolean;
 }
 
 export interface DemoSheetRequest {
@@ -451,6 +503,7 @@ export interface DemoSheetRequest {
   profile?: HandwritingProfile | null;
   page_index?: number;
   include_table?: boolean;
+  gravity?: Partial<BaselineGravityConfig> | null;
   float_above_line_mm?: number;
   ink_color?: string;
   pen_width_mm?: number;
@@ -484,6 +537,9 @@ export interface HandwritingStateResponse {
   active_profile_id: string | null;
   active_profile: HandwritingProfile | null;
   demo_enabled: boolean;
+  use_pipeline?: boolean;
+  has_pipeline_page?: boolean;
+  gravity?: BaselineGravityConfig;
   include_table: boolean;
   float_above_line_mm: number;
   ink_color: string;
@@ -497,8 +553,11 @@ export interface HandwritingStateResponse {
 }
 
 export interface DemoStatePatch {
+  active_profile_id?: string;
   demo_enabled?: boolean;
+  use_pipeline?: boolean;
   include_table?: boolean;
+  gravity?: Partial<BaselineGravityConfig>;
   float_above_line_mm?: number;
   ink_color?: string;
   pen_width_mm?: number;
@@ -518,4 +577,176 @@ export interface RestoreBackupResponse {
   updated: number;
   usage_imported: number;
   total_committed: number;
+}
+
+// ---------------------------------------------------------------------------
+// Stage 4: Pluggable OCR/HTR & unified DocumentBlock page pipeline
+// ---------------------------------------------------------------------------
+
+export type OcrProviderKind = 'manual_edit' | 'vision_api' | 'direct_vectorize' | 'local_htr';
+export type VisionProtocol = 'openai_compatible' | 'gemini' | 'anthropic';
+export type ProtocolPreset =
+  | 'openai'
+  | 'openrouter'
+  | 'groq'
+  | 'qwen'
+  | 'ollama'
+  | 'lmstudio'
+  | 'vllm'
+  | 'gemini'
+  | 'anthropic'
+  | 'custom';
+
+export interface OcrSettingsPublic {
+  provider: OcrProviderKind;
+  preset: ProtocolPreset;
+  protocol: VisionProtocol;
+  base_url: string;
+  model: string;
+  timeout_s: number;
+  max_retries: number;
+  batch_size: number;
+  crop_dpi: number;
+  auto_run_preset_for_krn: boolean;
+  has_api_key: boolean;
+  masked_api_key: string | null;
+  vault_backend: 'dpapi' | 'fallback';
+  cached_entries: number;
+}
+
+/** `api_key`: undefined = keep, '' = clear, non-empty = save into OS vault. */
+export interface OcrSettingsUpdate {
+  provider?: OcrProviderKind;
+  preset?: ProtocolPreset;
+  protocol?: VisionProtocol;
+  base_url?: string;
+  model?: string;
+  timeout_s?: number;
+  max_retries?: number;
+  batch_size?: number;
+  crop_dpi?: number;
+  auto_run_preset_for_krn?: boolean;
+  api_key?: string;
+}
+
+export interface OcrPresetInfo {
+  key: ProtocolPreset;
+  label_ru: string;
+  protocol: VisionProtocol;
+  base_url: string;
+  default_model: string;
+  requires_key: boolean;
+}
+
+export interface OcrProviderInfo {
+  id: OcrProviderKind;
+  label_ru: string;
+  offline: boolean;
+  available: boolean;
+  description_ru: string;
+}
+
+export interface OcrPresetsResponse {
+  presets: OcrPresetInfo[];
+  providers: OcrProviderInfo[];
+  vault_backend: 'dpapi' | 'fallback';
+  vault_warning: string | null;
+}
+
+export interface OcrTestRequest {
+  protocol?: VisionProtocol;
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+  timeout_s?: number;
+}
+
+export interface OcrTestResponse {
+  ok: boolean;
+  message: string;
+  latency_ms: number;
+  model: string;
+}
+
+export interface OcrRunRequest {
+  scope?: 'page' | 'document' | 'block';
+  page_index?: number;
+  block_ids?: string[];
+  provider?: OcrProviderKind;
+  force_overwrite?: boolean;
+  use_cache?: boolean;
+  rebuild?: boolean;
+}
+
+export interface OcrRunResponse {
+  provider: string;
+  scope: string;
+  pages: number[];
+  requested: number;
+  recognized: number;
+  skipped_user_edited: number;
+  cache_hits: number;
+  api_requests: number;
+  elapsed_ms: number;
+  pending_manual: string[];
+  rebuild_ms: number;
+}
+
+export interface DocumentBlock {
+  id: string;
+  page_index: number;
+  kind: BlockKind;
+  bbox_mm: BBoxMm;
+  line_id: string | null;
+  cell_id: string | null;
+  section_id: string | null;
+  row_in_section: number | null;
+  column_in_cell: number | null;
+  label_role: LabelRole | null;
+  source_mode: SourceMode;
+  ocr_text: string;
+  ocr_confidence: number | null;
+  ocr_provider: string | null;
+  text: string;
+  rendered_text: string;
+  is_user_edited: boolean;
+  target_baseline_mm: number | null;
+  rule_y_mm: number | null;
+  measured_source_baseline_mm: number | null;
+  measured_float_mm: number | null;
+  applied_shift_mm: number;
+  baseline_override_mm: number | null;
+  measured_tilt_deg: number;
+  shelf_y_mm: number | null;
+  auto_fit_mode: AutoFitMode;
+  computed_x_height_mm: number | null;
+  applied_squeeze: number;
+  overflow_warning: boolean;
+  collision_warning: boolean;
+  strokes_mm: PointMm[][];
+  ink_area_mm2: number;
+  vectorized_at: string | null;
+  rendered_with_profile_id: string | null;
+}
+
+export interface DocumentPagePipeline {
+  page_index: number;
+  analysis_id: string;
+  width_mm: number;
+  height_mm: number;
+  blocks: DocumentBlock[];
+  revision: number;
+  updated_at: string;
+}
+
+export interface BlockPatchRequest {
+  text?: string;
+  source_mode?: SourceMode;
+  auto_fit_mode?: AutoFitMode;
+  baseline_override_mm?: number;
+  clear_baseline_override?: boolean;
+  mark_user_edited?: boolean;
+  apply_ocr?: boolean;
+  force_overwrite?: boolean;
+  rebuild?: boolean;
 }

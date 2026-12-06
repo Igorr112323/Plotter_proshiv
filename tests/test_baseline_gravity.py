@@ -262,6 +262,33 @@ def test_demo_state_uses_unified_gravity_and_disabled_keeps_source_float(client:
     assert get_settings_store().get().gravity.baseline_offset_mm == 0.3
 
 
+def test_patch_state_switches_active_profile_and_rebuilds_pipeline(
+    client: TestClient, krn_analysis: object
+) -> None:
+    del krn_analysis
+    client.post("/api/documents/demo")
+    first = client.post("/api/handwriting/profiles/generate", json={"candidates": 16}).json()["profile"]
+    client.post(f"/api/handwriting/profiles/{first['id']}/commit", json={})
+    second = client.post("/api/handwriting/profiles/generate", json={"candidates": 16}).json()["profile"]
+    client.patch("/api/handwriting/state", json={"use_pipeline": True})
+    client.post("/api/pipeline/build", json={"page_index": 0, "run_ocr": True})
+
+    missing = client.patch("/api/handwriting/state", json={"active_profile_id": "no-such-profile"})
+    assert missing.status_code == 404
+
+    st = client.patch("/api/handwriting/state", json={"active_profile_id": first["id"]})
+    assert st.status_code == 200
+    assert st.json()["active_profile_id"] == first["id"]
+    pg = client.get("/api/pipeline/pages/0").json()
+    rendered = {
+        b["rendered_with_profile_id"]
+        for b in pg["blocks"]
+        if b["source_mode"] == "synthesize" and b["strokes_mm"]
+    }
+    assert rendered == {first["id"]}
+    assert second["id"] != first["id"]
+
+
 def test_inkflow_manifest_canonical_and_legacy_archive_open(client: TestClient) -> None:
     client.post("/api/documents/demo")
     client.post("/api/handwriting/preview-demo-sheet", json={"include_table": False})

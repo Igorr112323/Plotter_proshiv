@@ -1,5 +1,6 @@
 import { LeftSidebar } from '../components/layout/LeftSidebar';
 import { Inspector } from '../components/layout/Inspector';
+import { ProofreadDrawer } from '../components/layout/ProofreadDrawer';
 import { SheetCanvas } from '../components/canvas/SheetCanvas';
 import { Modal } from '../components/ui/Modal';
 import { useAppStore } from '../store/useAppStore';
@@ -45,6 +46,7 @@ export function EditorView() {
         <SheetCanvas />
       </main>
       {inspectorOpen && <Inspector />}
+      <ProofreadDrawer />
       <AnalysisOverlayModal />
     </div>
   );

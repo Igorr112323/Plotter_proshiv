@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { useHandwritingStore } from '../../store/useHandwritingStore';
+import { usePipelineStore } from '../../store/usePipelineStore';
 import type { LayerId } from '../../lib/types';
 import { BLOCK_KIND_META, BLOCK_KIND_ORDER } from '../../lib/blockMeta';
 import { cn } from '../../lib/utils';
@@ -54,6 +55,11 @@ export function LeftSidebar() {
       ? s.sheetPreview.strokes_mm.length
       : 0,
   );
+  const pipelinePage = usePipelineStore((s) => s.page);
+  const usePipelineFlag = useHandwritingStore((s) => s.state?.use_pipeline ?? false);
+  const demoEnabled = useHandwritingStore((s) => s.state?.demo_enabled ?? false);
+  const activePipeline =
+    usePipelineFlag && !demoEnabled && pipelinePage?.page_index === activePage ? pipelinePage : null;
   const hasCallouts =
     (analysisPage?.blocks.some((b) => b.kind === 'callout_drawing') ?? false) ||
     strokes.length > 0 ||
@@ -199,12 +205,74 @@ export function LeftSidebar() {
             <h2 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-secondary">
               Блоки на странице
             </h2>
-            {analysisPage && (
-              <span className="tnum text-[11px] text-tertiary">{analysisPage.blocks.length}</span>
+            {(activePipeline || analysisPage) && (
+              <span className="tnum text-[11px] text-tertiary">
+                {(activePipeline ?? analysisPage)?.blocks.length}
+              </span>
             )}
           </div>
 
-          {analysisPage ? (
+          {activePipeline ? (
+            <div className="space-y-2.5">
+              {BLOCK_KIND_ORDER.map((kind) => {
+                const items = activePipeline.blocks.filter((b) => b.kind === kind);
+                if (items.length === 0) return null;
+                const meta = BLOCK_KIND_META[kind];
+                return (
+                  <div key={kind}>
+                    <div className="mb-1 flex items-center gap-1.5 px-1">
+                      <span className="h-2 w-2 rounded-full" style={{ background: meta.color }} />
+                      <span className="flex-1 text-[11.5px] font-medium text-primary">{meta.plural}</span>
+                      <span className="tnum text-[11px] text-secondary">{items.length}</span>
+                    </div>
+                    <div className="space-y-0.5">
+                      {items.map((blk, idx) => {
+                        const active = blk.id === selectedBlockId;
+                        const warn = blk.overflow_warning || blk.collision_warning;
+                        const label =
+                          kind === 'lined_text'
+                            ? `Строка ${(blk.row_in_section ?? idx) + 1}${blk.ink_area_mm2 <= 0 ? ' · пустая' : ''}`
+                            : kind === 'table_text'
+                              ? `${blk.column_in_cell === 0 ? 'Левая' : 'Правая'} ячейка`
+                              : kind === 'short_label'
+                                ? `${blk.label_role === 'legend' ? 'Легенда' : 'Схема'}${blk.text ? ` «${blk.text}»` : ''}`
+                                : `Выноска ${idx + 1}`;
+                        const modeTag =
+                          blk.source_mode === 'vectorize'
+                            ? 'ориг.'
+                            : blk.source_mode === 'skip'
+                              ? 'скрыт'
+                              : blk.is_user_edited
+                                ? 'правка'
+                                : '';
+                        return (
+                          <button
+                            key={blk.id}
+                            type="button"
+                            onClick={() => selectBlock(active ? null : blk.id)}
+                            className={cn(
+                              'flex w-full items-center gap-1 rounded-[7px] px-2 py-1 text-left text-[11.5px] transition-colors',
+                              active
+                                ? 'bg-accent-soft font-medium text-accent'
+                                : warn
+                                  ? 'text-warning hover:bg-warning/10'
+                                  : 'text-secondary hover:bg-[var(--bg-hover)] hover:text-primary',
+                            )}
+                          >
+                            <span className="min-w-0 flex-1 truncate">{label}</span>
+                            {warn && <span className="shrink-0 text-[10px]">⚠</span>}
+                            {modeTag && (
+                              <span className="shrink-0 text-[10px] text-tertiary">{modeTag}</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : analysisPage ? (
             <div className="space-y-2.5">
               {BLOCK_KIND_ORDER.map((kind) => {
                 const items = analysisPage.blocks.filter((b) => b.kind === kind);
