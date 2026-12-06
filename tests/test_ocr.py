@@ -592,3 +592,12 @@ def test_dpapi_win32_abi_prototypes_and_64bit_localfree() -> None:
     fail_next["protect"] = True
     with pytest.raises(OSError, match="CryptProtectData failed"):
         protect(b"x")
+
+
+def test_krn_preset_reference_spelling_typos_fixed() -> None:
+    from backend.app.services.ocr.krn_preset import SECTION_TEXTS, TABLE_LEFT_ITEMS
+
+    assert "бесподпорный срез стеблей" in SECTION_TEXTS["Процесс работы"][4]
+    assert "беспородный" not in str(SECTION_TEXTS)
+    assert TABLE_LEFT_ITEMS[3] == "4. Тяговый предохранитель и прокос"
+    assert "Пьезовый" not in str(TABLE_LEFT_ITEMS)
