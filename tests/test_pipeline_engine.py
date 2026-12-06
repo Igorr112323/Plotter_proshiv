@@ -51,22 +51,25 @@ def test_krn_offline_e2e_zero_warnings_and_no_word_loss(
     krn_analysis: DocumentAnalysis,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Generate before opening the demo: its random draft would otherwise enter the
+    # anti-collision history and make a seeded representative hand non-deterministic.
+    from backend.app.services.handwriting.models import GenerateProfileRequest, StyleParams
+
+    registry = get_profile_registry()
+    profile = registry.generate(GenerateProfileRequest(seed=20261205)).profile
+    registry.patch(
+        profile.id,
+        ProfilePatchRequest(
+            base_pack_id="bellota_italic",
+            donor_pack_ids=[],
+            personal_letter_bias={},
+            style=StyleParams().model_dump(),
+        ),
+    )
+    assert registry.commit(profile.id) is not None
     assert client.post("/api/documents/demo").status_code == 200
     assert client.patch("/api/ocr/settings", json={"provider": "manual_edit"}).status_code == 200
-    # Deterministic representative hand for the zero-warning assertion (wide/extreme hands below)
-    pid = get_handwriting_session().active_profile_id
-    if pid:
-        from backend.app.services.handwriting.models import StyleParams
-
-        get_profile_registry().patch(
-            pid,
-            ProfilePatchRequest(
-                base_pack_id="bellota_italic",
-                donor_pack_ids=[],
-                personal_letter_bias={},
-                style=StyleParams().model_dump(),
-            ),
-        )
+    assert client.patch("/api/handwriting/state", json={"active_profile_id": profile.id}).status_code == 200
     page = _prepare_krn_with_ocr(client)
 
     assert len(page.blocks) == 28
