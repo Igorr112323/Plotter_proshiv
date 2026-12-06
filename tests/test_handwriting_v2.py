@@ -841,3 +841,13 @@ def test_incremental_fingerprint_cache_matches_database_after_mutations(tmp_path
     assert reg.delete(p.id) == "archived"
     check_cache()
     reg.close()
+
+
+def test_propis_digits_are_clean_monoline_geometry() -> None:
+    pack = get_pack_store().get("propis")
+    for ch in "0123456789":
+        allos = pack.glyphs[ch]
+        assert len(allos) == 1 and allos[0].id == f"propis_digit_{ch}"
+        assert not allos[0].ligature_allowed
+        assert len(allos[0].strokes) == (2 if ch == "4" else 1)
+        assert not allos[0].post
