@@ -577,7 +577,8 @@ class PackTextRenderer:
             if pc.connect_from_prev and i > 0:
                 prev = chars[i - 1]
                 if (
-                    pc.allo.strokes
+                    self.pack.info.pack_category != "cursive"
+                    and pc.allo.strokes
                     and pc.allo.entry_type in (AnchorType.BOTTOM, AnchorType.HOOK)
                     and prev.allo.exit_type == AnchorType.BOTTOM
                 ):
@@ -604,7 +605,15 @@ class PackTextRenderer:
                     fused = True
                 else:
                     lig_arr = np.asarray(self._ligature_points(prev, pc, sx_mul, hurry), dtype=np.float64)
-                if open_chain is not None and open_owner is prev:
+                # The previous glyph can consist of several separate strokes;
+                # its last emitted stroke need not end at the exit anchor. Never
+                # draw an implicit straight bridge across the glyph interior.
+                touches_exit = (
+                    open_chain is not None
+                    and open_owner is prev
+                    and float(np.linalg.norm(open_chain[-1] - lig_arr[0])) <= 0.07 * style.x_height_mm
+                )
+                if touches_exit:
                     append_chain(lig_arr[1:])
                     open_owner = pc
                 else:

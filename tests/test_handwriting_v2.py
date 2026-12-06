@@ -878,3 +878,20 @@ def test_scan_student_rejects_visually_broken_allographs() -> None:
     assert "scan_student_v1" not in {a.id for a in pack.glyphs["б"]}
     assert "scan_student_v3" not in {a.id for a in pack.glyphs["4"]}
     assert len(pack.glyphs["б"]) == 3 and len(pack.glyphs["4"]) == 2
+
+
+def test_cursive_join_does_not_cut_copybook_lead_stroke(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.services.handwriting import synth_pack
+
+    profile = _v2_profile("propis", connectivity=0.9)
+    pack = get_pack_store().get("propis")
+    monkeypatch.setattr(synth_pack, "_can_join", lambda *_args: True)
+
+    def must_not_trim(*_args: object) -> int:
+        raise AssertionError("cursive join must preserve the initial stroke")
+
+    monkeypatch.setattr(synth_pack.PackTextRenderer, "_copybook_lead_split", must_not_trim)
+    result = synth_pack.PackTextRenderer(pack, profile).render(
+        RenderTextRequest(profile_id=profile.id, text="лмя", max_width_mm=50), seed_salt=4
+    )
+    assert result.strokes_mm and not result.missing_chars
