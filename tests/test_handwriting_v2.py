@@ -547,7 +547,8 @@ def test_pen_presets_explicit_overrides_and_profile_inheritance(client: TestClie
     assert "0.45" in svg
     assert "#3b2885" in svg.lower()
 
-    # PATCH /state switching active profile adopts that profile's pen into session
+    # Switching profiles must not replace the document-global pen.
+    before = client.get("/api/handwriting/state?ensure_profile=false").json()
     reg_prof = client.post("/api/handwriting/profiles/generate", json={"seed": 42, "candidates": 16}).json()[
         "profile"
     ]
@@ -559,10 +560,8 @@ def test_pen_presets_explicit_overrides_and_profile_inheritance(client: TestClie
     st = client.patch("/api/handwriting/state", json={"active_profile_id": reg_prof["id"]})
     assert st.status_code == 200
     sb = st.json()
-    assert sb["pen_preset"] == "gel"
-    assert sb["pen_width_mm"] == pytest.approx(0.38)
-    assert sb["ink_opacity"] == pytest.approx(0.94)
-    assert sb["ink_color"].upper() == "#14296B"
+    for key in ("pen_preset", "pen_width_mm", "ink_opacity", "ink_color"):
+        assert sb[key] == before[key]
 
 
 # --- 9. Online [dx, dy, pen_up] export roundtrip (JSONL & NPZ) -------------------
@@ -655,3 +654,15 @@ def test_audit_raster_uses_physical_line_diameter() -> None:
             assert equivalent_mm == pytest.approx(0.21, abs=0.03)
     finally:
         sys.path.pop(0)
+
+
+def test_pdf_ink_calibration_and_missing_ink_fallback() -> None:
+    from backend.app.services.handwriting.pdf_ink import PdfInkStyle, extract_pdf_ink_style
+
+    style = extract_pdf_ink_style(ROOT / "samples" / "filled.pdf")
+    assert style.calibrated
+    assert 0.17 <= style.pen_width_mm <= 0.26
+    assert style.ink_opacity == 0.88
+    red, green, blue = bytes.fromhex(style.ink_color[1:])
+    assert blue > green > red
+    assert extract_pdf_ink_style(ROOT / "samples" / "blank.pdf") == PdfInkStyle()

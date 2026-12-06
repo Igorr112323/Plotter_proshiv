@@ -167,10 +167,10 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
   const currentPen = (): ResolvedPen => {
     const { draft, state } = get();
     const inkPreset = useAppStore.getState().settings.ink_preset;
-    const base = resolvePen(inkPreset, draft?.pen_preset ?? state?.pen_preset ?? 'ballpoint');
+    const base = resolvePen(inkPreset, state?.pen_preset ?? draft?.pen_preset ?? 'pdf_ballpoint');
     return {
-      color: draft?.ink_color || base.color,
-      widthMm: draft?.pen_width_mm ?? base.widthMm,
+      color: state?.ink_color || draft?.ink_color || base.color,
+      widthMm: state?.pen_width_mm ?? draft?.pen_width_mm ?? base.widthMm,
       opacity: state?.ink_opacity ?? base.opacity,
       penPreset: base.penPreset,
     };

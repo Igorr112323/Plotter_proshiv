@@ -13,6 +13,7 @@ from backend.app.core.config import get_samples_dir, get_settings, safe_disk_nam
 from backend.app.models.common import CurrentDocuments, DocumentInfo, DocumentRole
 from backend.app.services.demo_generator import generate_demo_pair
 from backend.app.services.document_store import PdfInspectionError, get_document_store
+from backend.app.services.handwriting.pdf_ink import extract_pdf_ink_style
 from backend.app.services.handwriting.registry import get_profile_registry
 from backend.app.services.handwriting.sheet_synthesis import (
     get_handwriting_session,
@@ -62,6 +63,10 @@ async def upload_document(
         is_fresh_project = store.get_current().blank is None and store.get_current().filled is None
         info = await asyncio.to_thread(store.register_pdf, tmp_path, role, filename)
         session = get_handwriting_session()
+        if role == "filled":
+            ink = await asyncio.to_thread(extract_pdf_ink_style, tmp_path)
+            session.ink_color, session.pen_width_mm = ink.ink_color, ink.pen_width_mm
+            session.ink_opacity, session.pen_preset = ink.ink_opacity, "pdf_ballpoint"
         session.extra_blocks.clear()
         session.project_name = filename.rsplit(".", 1)[0]
         if is_fresh_project:
@@ -91,6 +96,9 @@ async def load_demo_documents() -> CurrentDocuments:
         filled = await asyncio.to_thread(
             store.register_pdf, real_filled, "filled", "КРН-2.1_заполненный_образец.pdf"
         )
+        ink = await asyncio.to_thread(extract_pdf_ink_style, real_filled)
+        session.ink_color, session.pen_width_mm = ink.ink_color, ink.pen_width_mm
+        session.ink_opacity, session.pen_preset = ink.ink_opacity, "pdf_ballpoint"
         return CurrentDocuments(blank=blank, filled=filled)
 
     demo_dir = get_settings().data_dir / "cache" / "demo"

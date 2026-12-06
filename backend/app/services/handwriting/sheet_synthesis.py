@@ -433,10 +433,10 @@ class HandwritingSession:
     demo_enabled: bool = False
     use_pipeline: bool = True
     include_table: bool = True
-    ink_color: str = "#1D3C96"
-    pen_width_mm: float = 0.27
-    pen_preset: str = "ballpoint"
-    ink_opacity: float = 0.92
+    ink_color: str = "#2A469F"
+    pen_width_mm: float = 0.21
+    pen_preset: str = "pdf_ballpoint"
+    ink_opacity: float = 0.88
     seed_salt: int = 0
     project_name: str = "Без названия"
     extra_blocks: dict[int, list[RenderTextRequest]] = field(default_factory=dict)

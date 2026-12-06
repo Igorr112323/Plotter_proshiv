@@ -140,17 +140,9 @@ async def patch_state(patch: DemoStatePatch) -> HandwritingStateResponse:
     session = get_handwriting_session()
     if patch.active_profile_id is not None:
         try:
-            chosen = activate_profile(patch.active_profile_id, commit=False)
+            activate_profile(patch.active_profile_id, commit=False)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Почерк не найден") from exc
-        # Adopt the selected hand's pen & ink unless this PATCH explicitly overrides them
-        if patch.pen_preset is None and patch.pen_width_mm is None:
-            session.pen_preset = chosen.pen_preset if chosen.pen_preset in PEN_PRESETS else "ballpoint"
-            session.pen_width_mm = chosen.pen_width_mm
-            if patch.ink_opacity is None:
-                session.ink_opacity = float(PEN_PRESETS[session.pen_preset]["ink_opacity"])
-        if patch.ink_color is None and chosen.ink_color:
-            session.ink_color = chosen.ink_color
         if session.use_pipeline:
             from backend.app.services.baseline_gravity.engine import rebuild_existing_pipeline_pages
 
@@ -300,9 +292,18 @@ def _resolve_render_profile(req: RenderTextRequest | DemoSheetRequest) -> Handwr
     return ensure_active_profile()
 
 
+def _with_document_pen(req: RenderTextRequest | DemoSheetRequest) -> RenderTextRequest | DemoSheetRequest:
+    """Inherit missing pen fields from the document session, never from the selected writer."""
+    session = get_handwriting_session()
+    names = ("pen_preset", "pen_width_mm", "ink_color", "ink_opacity")
+    missing = {name: getattr(session, name) for name in names if name not in req.model_fields_set}
+    return req.model_copy(update=missing)
+
+
 @router.post("/render", response_model=RenderTextResponse)
 async def render_text(req: RenderTextRequest) -> RenderTextResponse:
     profile = _resolve_render_profile(req)
+    req = _with_document_pen(req)
     if req.style_override:
         merged = profile.style.model_dump()
         merged.update(req.style_override)
@@ -319,6 +320,7 @@ async def preview_demo_sheet(
     activate: Annotated[bool, Query(description="Показать штрихи на листе редактора")] = True,
 ) -> DemoSheetResponse:
     profile = _resolve_render_profile(req)
+    req = _with_document_pen(req)
     session = get_handwriting_session()
     if activate:
         session.demo_enabled = True
