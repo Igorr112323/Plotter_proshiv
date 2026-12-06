@@ -158,7 +158,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1 -Installer
 - `InkFlowStudio-portable-win-x64.zip` — папка с быстрым холодным стартом (без распаковки во временный каталог при каждом запуске);
 - `InkFlowStudio-Setup.exe` — инсталлятор (с флагом `-Installer`).
 
-> **Почему `.exe` компактный:** в `requirements.txt` зафиксирован `PyMuPDF < 2` (ветка 2.x принудительно тянет `onnxruntime` и layout-пакеты), `opencv-python-headless`, а в `InkFlowStudio.spec` исключены `torch`, `transformers`, `onnxruntime`, `matplotlib` и Qt/GTK-бэкенды. Локальные ONNX/TrOCR-модели для HTR будут подключаться опциональным плагином на Этапе 4.
+> **Почему `.exe` компактный:** в `requirements.txt` зафиксирован `PyMuPDF < 2` (ветка 2.x принудительно тянет `onnxruntime` и layout-пакеты), `opencv-python-headless`, а в `InkFlowStudio.spec` исключены `torch`, `transformers`, `onnxruntime`, `matplotlib` и Qt/GTK-бэкенды. Поэтому локальный `local_htr` в UI Этапа 4 честно помечен как «не входит в сборку»: для офлайн-распознавания без сети доступны эталон КРН-2.1 + ручная вычитка и прямая векторизация оригинала, а для локальных моделей — OpenAI-совместимый сервер (`Ollama` / `LM Studio` / `vLLM` на `127.0.0.1`, без API-ключа).
 
 ### Через GitHub Actions
 Workflow `.github/workflows/build-windows.yml` запускается на пуш в `main` / `arena/**` и вручную (`workflow_dispatch`). Готовые файлы лежат в **Actions → артефакт `InkFlowStudio-Windows-x64`**. При пуше тега `v*` (например, `git tag v0.1.0 && git push origin v0.1.0`) автоматически создаётся GitHub Release.
@@ -168,16 +168,23 @@ Workflow `.github/workflows/build-windows.yml` запускается на пу�
 ## Проверка качества
 
 ```bash
-# Backend: линтер + 62 pytest-теста (35 базовых/PDF + 27 движка почерка и Anti-Collision)
+# Backend: линтер + 87 pytest-тестов (35 базовых/PDF + 27 почерка + 8 gravity/проект + 10 OCR + 7 pipeline)
 ruff check backend tests scripts
 pytest -q
 
-# Frontend: типы, ESLint, Vitest (24 теста), production build
+# Frontend: типы, ESLint, Vitest (41 тест в 9 файлах), production build
 cd frontend
 npx tsc -b
 npm run lint
 npm test
 npm run build
+```
+
+Визуальный аудит (рендерит PNG в `docs/previews/` во временном `INKFLOW_DATA_DIR`, не трогая данные пользователя):
+
+```bash
+python scripts/render_handwriting_audit.py   # Этап 3: алфавит, аллографы, 5 почерков, повторы
+python scripts/render_stage4_audit.py        # Этап 4: x-baseline/Gravity, лист КРН 28 блоков, режимы, крайние почерки
 ```
 
 ---
@@ -201,7 +208,7 @@ npm run build
 - [x] **Этап 1** — Структура репозитория, `pywebview` + FastAPI health-check, React/Tailwind/Zustand Apple UI, импорт/осмотр PDF, демо-фикстуры, холст в мм, `.inkflow`, SVG-экспорт, `build_windows.ps1` + GitHub Actions.
 - [x] **Этап 2** — Автовыравнивание (быстрая проверка `0,0` → ORB/ECC), вычитание `filled − blank` (синий брус косилки и призраки печати = 0 px), детектор строк из 3 источников, таблицы + виртуальная сетка, 4 типа блоков, centerline-векторизация, рамки исключений и визуализация на холсте.
 - [x] **Этап 3** — Однолинейный кириллический/латинский движок (158 знаков, 319 аллографов, `entry/exit_anchor` лигатуры, post-pass диакритика, контекстный jitter + Perlin + тремор, защита мелких петель), `HandwritingProfile` (34 параметра), SQLite Anti-Collision (LHS + Farthest-Point + allograph Hamming, <150 мс при 500 профилях), вкладка «Почерки» и демо-лист КРН-2.1 на холсте и в SVG/`.inkflow`.
-- [ ] **Этап 4** — Baseline Gravity (квантиль 70–85 % нижних экстремумов без искажения от `р, у, д, з, ц, щ, ф`, автоподбор под `5.68 мм`), провайдеры `VisionApiProvider` / `ManualEditProvider` / `DirectVectorizeProvider` + хук ONNX.
+- [x] **Этап 4** — Единый **Baseline Gravity** (модальный x-baseline детектор с Huber-наклоном и исключением выносных `р, у, д, ц, щ, ф` > 0,65 мм, посадка `+0,15 мм`, автоподбор `x-height = 0,32 × шаг`, бюджет выносных, 3 режима таблиц, точные базовые линии легенды Times и полок выносок), подключаемый **OCR/HTR** (`manual_edit` с дословным эталоном КРН-2.1 по SHA-256, `vision_api` OpenAI/Gemini/Anthropic/OpenRouter/Ollama/LM Studio, `direct_vectorize` с мостом линейки ≤ 0,45 мм), хранилище ключей ОС (Windows DPAPI / резерв `0600` с предупреждением), SHA-256 кэш кропов, сквозной `PagePipelineEngine` (28 блоков КРН, перелив раздела в пустую 8-ю строку без потери слов, защита ручных правок `409`), `.inkflow` v2, единый инспектор посадки, редактор блока с выровненным кропом и шторка «Вычитка и OCR».
 - [ ] **Этап 5** — Полноценный инлайн-редактор блоков на холсте: автоперенос по `x0..x1`, автоужатие, перетаскивание, ластик/маска выносок, виртуальная сетка строк в таблицах, стрелки `↑/↓` по `0.1 мм`.
 - [ ] **Этап 6** — Визуальная «Студия букв» (редактор пользовательских JSON-наборов поверх готового загрузчика `<data_dir>/glyphs`), `PhotoStyleMatcher` (препроцессинг фото → Топ-3 из БД с визуальным сравнением → fallback клонирование). Библиотека «Мои почерки», поиск/замок/архив и бэкап БД готовы в Этапе 3.
 - [ ] **Этап 7** — RDP + оптимизатор маршрута (Nearest Neighbor / 2-opt), `VirtualSimulatorDriver` (`1×/5×/20×`), каркасы GRBL/BT/Custom, Jog/Home/Frame Test, экспорт `G-code / SVG / HPGL / PDF`.
