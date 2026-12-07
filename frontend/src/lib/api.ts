@@ -37,6 +37,7 @@ import type {
   RenderTextResponse,
   RestoreBackupResponse,
   SystemInfo,
+  WorksheetImportResult,
 } from './types';
 import { downloadBlob, safeFilename } from './utils';
 
@@ -227,6 +228,13 @@ export const api = {
     request<Record<string, number>>(
       `/api/handwriting/packs/sample-bias${seed !== undefined ? `?seed=${seed}` : ''}`,
     ),
+  importHandwritingWorksheet: (files: File[], name: string, mode: 'compact' | 'full') => {
+    const form = new FormData();
+    files.forEach((file) => form.append('files', file));
+    form.append('name', name);
+    form.append('mode', mode);
+    return request<WorksheetImportResult>('/api/handwriting/worksheet/import', { method: 'POST', body: form });
+  },
   importHandwritingPackBatch: (files: File[], markCursive = false) => {
     const form = new FormData();
     files.forEach((file) => form.append('files', file));

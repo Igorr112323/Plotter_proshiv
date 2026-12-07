@@ -542,6 +542,11 @@ class ProfileRegistry:
         with self._lock:
             self._conn.close()
 
+    def invalidate_fingerprint_cache(self) -> None:
+        """Rebuild references after a handwriting source changes."""
+        with self._lock:
+            self._fp_cache = None
+
     def _migrate(self) -> None:
         with self._lock:
             cur = self._conn.execute("PRAGMA user_version")

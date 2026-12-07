@@ -568,6 +568,17 @@ export interface RenderTextResponse {
   truncated?: boolean;
 }
 
+export interface WorksheetImportResult {
+  pack_id: string;
+  extracted_chars: number;
+  total_variants: number;
+  cyrillic_coverage_pct: number;
+  missing_chars: string[];
+  warnings: string[];
+  rotated_pages: number;
+  preview: RenderTextResponse;
+}
+
 export interface BatchPackImportResult {
   filename: string;
   summary: PackSummary | null;

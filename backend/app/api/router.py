@@ -13,6 +13,7 @@ from backend.app.api.routes import (
     pipeline,
     project,
     settings,
+    worksheet,
 )
 
 api_router = APIRouter(prefix="/api")
@@ -23,6 +24,7 @@ api_router.include_router(project.router)
 api_router.include_router(analysis.router)
 api_router.include_router(handwriting.router)
 api_router.include_router(handwriting_packs.router)
+api_router.include_router(worksheet.router)
 api_router.include_router(ocr.router)
 api_router.include_router(pipeline.router)
 api_router.include_router(exports.router)

@@ -14,6 +14,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
 import { INK_PRESETS, PEN_PRESETS } from '../../lib/ink';
 import { Slider } from '../ui/Slider';
+import { WorksheetStudio } from './WorksheetStudio';
 import { cn } from '../../lib/utils';
 import type { BatchPackImportResult, HandwritingProfile, InkPreset, PackSummary, PenPresetId } from '../../lib/types';
 
@@ -324,6 +325,7 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
       <p className="mt-2 text-xs text-secondary">
         Живые базы для автогенерации: {packs.filter((p) => p.info.pack_id === 'scan_student' || (!p.info.builtin && p.info.pack_category === 'cursive')).length} / 30. Вариации одной базы не считаются отдельными почерками; для 30 нужны новые реальные базы.
       </p>
+      <WorksheetStudio locked={locked} />
       {/* Drag & drop font import */}
       <div className="mt-2 border-t border-hairline pt-2.5">
         <div
