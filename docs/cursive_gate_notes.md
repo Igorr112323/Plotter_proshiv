@@ -11,3 +11,7 @@ These are observations, not approvals for automatic use. The final gate must ins
 - **Russian_Cursive_Cyrillic.svg / shapes.json** (malcolm15/cyrillic-learner PR #24, commit `9e8872448eb97a6b1e9f41a7551b97a6d8caffa5`): rejected for this short pass. The source notes identify the SVG redraw as public domain, with the underlying raster's origin unknown. Its alphabet visually resembles Russian cursive, but the extracted chains explicitly do not encode stroke order or direction, three capitals are absent, and conversion requires per-glyph anchor and multi-path reconstruction plus donor filling and a complete visual gate. No extracted data are shipped.
 
 Candidate downloads and preliminary inspection images are local, ignored working data, not shipped fonts or approved packs.
+
+## Layout work in progress
+
+Cursive lowercase layout now measures line segments clipped to the −0.9..−0.1 x-height body belt and prevents backwards planned ligatures. A sampled KRN sentence at connectivity 0.85 plans 65/90 joins for propis and 58/90 for scan_student; these are planned joins, not proof of visually correct connected strokes. The refreshed base sheet was inspected: tight strokes remain, especially in propis. The 2×2 table, emitted-join percentage, long-gap guarantee, wrist pauses and final four-sheet gate remain unverified; do not treat this as approval.

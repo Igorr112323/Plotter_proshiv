@@ -12,6 +12,7 @@ Pipeline:
 
 from __future__ import annotations
 
+import itertools
 import math
 import time
 from dataclasses import dataclass, field
@@ -70,6 +71,8 @@ class _PackChar:
     # Real slant-transformed extents relative to ox (sx_mul=1.0): accounts for h*tan(slant)
     rel_left_mm: float = 0.0
     rel_right_mm: float = 1.0
+    core_left_mm: float = 0.0
+    core_right_mm: float = 1.0
     entry_rel_x: float = 0.0
     exit_rel_x: float = 0.0
     advance_rel_x: float = 1.0
@@ -346,11 +349,25 @@ class PackTextRenderer:
     def _compute_transformed_extents(self, pc: _PackChar) -> None:
         """Exact slanted x-extents relative to ``ox=0`` at ``sx_mul=1`` (linear in sx_mul)."""
         xs: list[float] = []
+        core_xs: list[float] = []
         for st in pc.allo.strokes:
             if len(st) >= 2:
                 arr = self._poly_local(pc, st, 1.0)
-                xs.append(float(arr[:, 0].min()))
-                xs.append(float(arr[:, 0].max()))
+                xs.extend((float(arr[:, 0].min()), float(arr[:, 0].max())))
+                # Clip every segment to the body belt. Interpolate crossings as
+                # well as vertices, since sparse strokes can span the whole belt.
+                for a, b in itertools.pairwise(st):
+                    dy = b[1] - a[1]
+                    if abs(dy) < 1e-9:
+                        if -0.9 <= a[1] <= -0.1:
+                            core_xs.extend((self._pt_local(pc, a)[0], self._pt_local(pc, b)[0]))
+                        continue
+                    lo, hi = sorted(((-0.9 - a[1]) / dy, (-0.1 - a[1]) / dy))
+                    lo, hi = max(0.0, lo), min(1.0, hi)
+                    if lo <= hi:
+                        for t in (lo, hi):
+                            point = (a[0] + t * (b[0] - a[0]), a[1] + t * dy)
+                            core_xs.append(self._pt_local(pc, point)[0])
         en = self._pt_local(pc, pc.allo.entry, 1.0)
         ex = self._pt_local(pc, pc.allo.exit, 1.0)
         adv = self._pt_local(pc, (pc.allo.advance, 0.0), 1.0)
@@ -363,6 +380,12 @@ class PackTextRenderer:
         else:
             pc.rel_left_mm = min(0.0, en[0])
             pc.rel_right_mm = max(adv[0], ex[0])
+        if core_xs and pc.ch.islower():
+            pc.core_left_mm = min(core_xs)
+            pc.core_right_mm = max(core_xs)
+        else:
+            pc.core_left_mm = pc.rel_left_mm
+            pc.core_right_mm = pc.rel_right_mm
 
     def _pt_local(self, pc: _PackChar, pt: Point2, sx_mul: float = 1.0) -> PointMm:
         x, y = pt
@@ -433,6 +456,22 @@ class PackTextRenderer:
         prev_right = first.ox + max(first.advance_rel_x, first.rel_right_mm) * sx_mul
         for i in range(1, len(chars)):
             prev, cur = chars[i - 1], chars[i]
+            if self.pack.info.pack_category == "cursive" and prev.ch.islower() and cur.ch.islower():
+                # Space by the body rather than a descender or a decorative
+                # entry/exit flourish. At small sizes reserve extra pen clearance.
+                min_air = max(0.06 * xh, 0.17)
+                target_air = max(min_air, min(0.12 * xh, prev.gap_after_mm))
+                cur.ox = (
+                    prev.ox + prev.core_right_mm * sx_mul + target_air * sx_mul - cur.core_left_mm * sx_mul
+                )
+                if cur.connect_from_prev:
+                    # A backwards connector slices through the preceding letter.
+                    cur.ox = max(
+                        cur.ox,
+                        prev.ox + (prev.exit_rel_x - cur.entry_rel_x) * sx_mul + 0.02 * xh * sx_mul,
+                    )
+                prev_right = cur.ox + max(cur.advance_rel_x, cur.rel_right_mm) * sx_mul
+                continue
             if cur.connect_from_prev:
                 prev_exit = prev.ox + prev.exit_rel_x * sx_mul
                 cur_entry = cur.entry_rel_x * sx_mul

@@ -895,3 +895,25 @@ def test_cursive_join_does_not_cut_copybook_lead_stroke(monkeypatch: pytest.Monk
         RenderTextRequest(profile_id=profile.id, text="лмя", max_width_mm=50), seed_salt=4
     )
     assert result.strokes_mm and not result.missing_chars
+
+
+def test_cursive_body_spacing_and_forward_joins() -> None:
+    text = "предназначена для скашивания высокоурожайных и полеглых трав"
+    for pack_id in ("propis", "scan_student"):
+        profile = _v2_profile(pack_id, connectivity=0.85)
+        renderer = PackTextRenderer(get_pack_store().get(pack_id), profile)
+        words = renderer.plan_words(
+            text,
+            page_index=0,
+            seed_salt=1,
+            fatigue=resolve_fatigue(profile.style, 0.3, 11),
+            missing=set(),
+        )[0]
+        pairs = [(a, b) for word in words for a, b in zip(word.chars, word.chars[1:], strict=False)]
+        joined = [(a, b) for a, b in pairs if b.connect_from_prev]
+        assert len(joined) / len(pairs) >= 0.55
+        for a, b in joined:
+            assert b.ox + b.entry_rel_x >= a.ox + a.exit_rel_x
+        for a, b in pairs:
+            air = b.ox + b.core_left_mm - a.ox - a.core_right_mm
+            assert air >= 0.0
