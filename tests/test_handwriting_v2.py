@@ -917,3 +917,30 @@ def test_cursive_body_spacing_and_forward_joins() -> None:
         for a, b in pairs:
             air = b.ox + b.core_left_mm - a.ox - a.core_right_mm
             assert air >= 0.0
+
+
+def test_propis_closed_o_and_physical_single_stroke_join() -> None:
+    pack = get_pack_store().get("propis")
+    oval = pack.glyphs["о"][0].strokes[0]
+    # The path completes the shoulder-to-shoulder loop, not just a U shape.
+    assert oval[4] == pytest.approx(oval[22], abs=1e-5)
+    assert min(y for _, y in oval[4:23]) < -0.9
+    assert max(y for _, y in oval[4:23]) > -0.1
+    profile = _v2_profile("propis", connectivity=0.98, entry_tail=0, exit_tail=0)
+    renderer = PackTextRenderer(pack, profile)
+    from backend.app.services.handwriting.synth_pack import measure_stroke_continuity
+
+    trace: list[tuple[str, list[set[int]]]] = []
+    result = renderer.render(
+        RenderTextRequest(profile_id=profile.id, text="момент", max_width_mm=120, baseline_y_mm=10),
+        seed_salt=1,
+        stroke_audit=trace,
+    )
+    # All six letters actually occupy one final pen-down polyline, not merely
+    # a planned join flag; no detached strokes or diacritics occur in this word.
+    assert len(result.strokes_mm) == 1
+    assert len(result.strokes_mm[0]) > 50
+    assert trace == [("момент", [{0, 1, 2, 3, 4, 5}])]
+    assert measure_stroke_continuity(trace) == (1.0, 6.0)
+    # A detached bridge or body must never count as a joined pair.
+    assert measure_stroke_continuity([("аб", [{0}, set(), {1}])]) == (0.0, 1.0)

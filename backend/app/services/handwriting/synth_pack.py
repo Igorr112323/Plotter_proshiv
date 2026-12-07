@@ -173,6 +173,13 @@ def _pick_allograph(
     return pool[int(rng.integers(0, len(pool)))]
 
 
+def _physical_copybook_path(a: PackAllograph) -> bool:
+    if not a.id.startswith("propis_") or len(a.strokes) != 1 or len(a.strokes[0]) < 2:
+        return False
+    st = a.strokes[0]
+    return math.dist(a.entry, st[0]) < 1e-4 and math.dist(a.exit, st[-1]) < 1e-4
+
+
 def _can_join(
     pack: StrokePack,
     prev: _PackChar,
@@ -184,6 +191,16 @@ def _can_join(
 ) -> bool:
     if not (prev.allo.ligature_allowed and curr.allo.ligature_allowed):
         return False
+    # Native copybook paths with real endpoint anchors can be concatenated
+    # directly; nominal advance boxes must not silently veto a wide hand.
+    if (
+        pack.info.pack_category == "cursive"
+        and prev.ch in "абвгдеёзийклмнопрстуцыьэюя"
+        and curr.ch in "абвгдеёзийклмнопрстуцыьэюя"
+        and _physical_copybook_path(prev.allo)
+        and _physical_copybook_path(curr.allo)
+    ):
+        return float(rng.uniform()) < style_conn
     et, nt = prev.allo.exit_type, curr.allo.entry_type
     if et == AnchorType.NONE or nt == AnchorType.NONE:
         return False
@@ -216,6 +233,26 @@ def _can_join(
     if word_len >= 7:
         p *= 1.0 - 0.65 * pause_prob
     return float(rng.uniform()) < p
+
+
+def measure_stroke_continuity(audit: list[tuple[str, list[set[int]]]]) -> tuple[float, float]:
+    """Conservative continuity from ownership of final emitted pen-down paths.
+
+    Only pairs sharing an actual output polyline count as joined. Separate
+    paths that happen to touch are deliberately not counted as continuous.
+    Detached diacritics and entry-only tails have no letter ownership.
+    """
+    pairs = joined = letters = body_strokes = 0
+    for text, owners in audit:
+        lowercase = {i for i, ch in enumerate(text) if ch.isalpha() and ch.islower()}
+        letters += len(lowercase)
+        body_strokes += sum(bool(owner & lowercase) for owner in owners)
+        for i in range(len(text) - 1):
+            if i not in lowercase or i + 1 not in lowercase:
+                continue
+            pairs += 1
+            joined += int(any(i in owner and i + 1 in owner for owner in owners))
+    return (joined / pairs if pairs else 0.0, letters / body_strokes if body_strokes else 0.0)
 
 
 class PackTextRenderer:
@@ -468,7 +505,7 @@ class PackTextRenderer:
                     # A backwards connector slices through the preceding letter.
                     cur.ox = max(
                         cur.ox,
-                        prev.ox + (prev.exit_rel_x - cur.entry_rel_x) * sx_mul + 0.02 * xh * sx_mul,
+                        prev.ox + (prev.exit_rel_x - cur.entry_rel_x) * sx_mul + 0.04 * xh * sx_mul,
                     )
                 prev_right = cur.ox + max(cur.advance_rel_x, cur.rel_right_mm) * sx_mul
                 continue
@@ -514,7 +551,17 @@ class PackTextRenderer:
         n1 = max(1e-6, math.hypot(tx1, ty1))
         h = span * (0.48 + 0.22 * hurry)
 
-        if et == AnchorType.UPPER and nt == AnchorType.UPPER:
+        if (
+            self.pack.info.pack_category == "cursive"
+            and _physical_copybook_path(prev.allo)
+            and _physical_copybook_path(cur.allo)
+        ):
+            # Preserve endpoint tangent directions and use bounded handles;
+            # the following glyph starts at the exact end of this curve.
+            handle = min(0.18 * xh, span * 0.35)
+            c1 = (p0[0] + tx0 / n0 * handle, p0[1] + ty0 / n0 * handle)
+            c2 = (p3[0] - tx1 / n1 * handle, p3[1] - ty1 / n1 * handle)
+        elif et == AnchorType.UPPER and nt == AnchorType.UPPER:
             c1 = (p0[0] + h * 0.85, min(p0[1], p3[1]) - 0.05 * xh)
             c2 = (p3[0] - h * 0.85, min(p0[1], p3[1]) + 0.02 * xh)
         elif et == AnchorType.UPPER:
@@ -544,6 +591,7 @@ class PackTextRenderer:
         kin: LineKinematics,
         seed_salt: int,
         li: int,
+        stroke_owners: list[set[int]] | None = None,
     ) -> tuple[list[list[PointMm]], float]:
         style = self.style
         end_x = self._layout_word(wp, x0, sx_mul)
@@ -587,12 +635,17 @@ class PackTextRenderer:
 
         open_chain: np.ndarray | None = None
         open_owner: _PackChar | None = None
+        open_chars: set[int] = set()
         warp_cache: dict[int, tuple[float, float, tuple[float, ...]]] = {}
 
         def close_open() -> None:
             nonlocal open_chain, open_owner
             if open_chain is not None and open_owner is not None:
+                before = len(strokes)
                 flush_piece(open_chain, open_owner)
+                if stroke_owners is not None and len(strokes) > before:
+                    stroke_owners.append(set(open_chars))
+            open_chars.clear()
             open_chain = None
             open_owner = None
 
@@ -683,6 +736,8 @@ class PackTextRenderer:
                     close_open()
                     open_chain = pts
                     open_owner = pc
+                if stroke_owners is not None:
+                    open_chars.add(i)
 
             for pst in pc.allo.post:
                 if len(pst) >= 2:
@@ -717,7 +772,10 @@ class PackTextRenderer:
 
         # Human writing order: dots of «ё», breve of «й», detached bars after the word body
         for pc_owner, tpost in deferred:
+            before = len(strokes)
             flush_piece(tpost, pc_owner)
+            if stroke_owners is not None and len(strokes) > before:
+                stroke_owners.append(set())
 
         return strokes, end_x
 
@@ -731,7 +789,13 @@ class PackTextRenderer:
         return out
 
     # -- public render ------------------------------------------------------
-    def render(self, req: RenderTextRequest, *, seed_salt: int = 0) -> RenderTextResponse:
+    def render(
+        self,
+        req: RenderTextRequest,
+        *,
+        seed_salt: int = 0,
+        stroke_audit: list[tuple[str, list[set[int]]]] | None = None,
+    ) -> RenderTextResponse:
         t0 = time.perf_counter()
         style = self.style
         text = normalize_text(req.text)
@@ -889,6 +953,7 @@ class PackTextRenderer:
                 if wi_in_line > 0:
                     x_cursor += spaces_mm[wi_in_line] * sx_mul
                 parts.append(wp.text)
+                owners: list[set[int]] | None = [] if stroke_audit is not None else None
                 word_strokes, end_x = self.emit_word(
                     wp,
                     x0=x_cursor,
@@ -899,7 +964,11 @@ class PackTextRenderer:
                     kin=kin,
                     seed_salt=seed_salt,
                     li=li,
+                    stroke_owners=owners,
                 )
+                if stroke_audit is not None and owners is not None:
+                    assert len(owners) == len(word_strokes)
+                    stroke_audit.append(("".join(pc.ch for pc in wp.chars), owners))
                 all_strokes.extend(word_strokes)
                 x_cursor = end_x
                 char_total += len(wp.chars)

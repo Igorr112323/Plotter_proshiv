@@ -160,11 +160,9 @@ def audit_5_profiles(reg) -> dict:
         ProfilePatchRequest,
         RenderTextRequest,
     )
-    from backend.app.services.handwriting.pack_models import PEN_PRESETS
     from backend.app.services.handwriting.pack_store import get_pack_store
-    from backend.app.services.handwriting.synthesizer import get_synthesizer
+    from backend.app.services.handwriting.synth_pack import PackTextRenderer, measure_stroke_continuity
 
-    synth = get_synthesizer()
     store = get_pack_store()
     pen_choices = [("pdf_ballpoint", "#28429C")] * 5
     pack_choices = [
@@ -222,7 +220,6 @@ def audit_5_profiles(reg) -> dict:
             else ""
         )
         rms, ac1 = _kinematic_stats(p, pack, KRN_SENTENCE + " " + REPEAT_TORTURE)
-        PEN_PRESETS[p.pen_preset]
         card_h = 368
         cv2.rectangle(canvas, (margin, y), (w - margin, y + card_h), (255, 255, 255), -1)
         cv2.rectangle(canvas, (margin, y), (w - margin, y + card_h), (212, 212, 218), 1)
@@ -238,10 +235,9 @@ def audit_5_profiles(reg) -> dict:
             f"(слайдер {p.style.size_variability * 100:.0f}%), "
             f"ρ̂₁={ac1:+.2f} — уникальность {p.uniqueness_score:.0f}% — генерация {gen_ms:.0f} мс"
         )
-        labels.text((margin + 14, y + 32), sub, 14, (85, 85, 95))
-
-        res1 = synth.render(
-            p,
+        trace: list[tuple[str, list[set[int]]]] = []
+        renderer = PackTextRenderer(pack, p)
+        res1 = renderer.render(
             RenderTextRequest(
                 profile_id=p.id,
                 text=KRN_SENTENCE,
@@ -252,7 +248,11 @@ def audit_5_profiles(reg) -> dict:
                 max_lines=3,
             ),
             seed_salt=idx * 13,
+            stroke_audit=trace,
         )
+        connected, chars_per_stroke = measure_stroke_continuity(trace)
+        sub += f" — факт: {100 * connected:.1f}% пар, {chars_per_stroke:.2f} букв/штрих"
+        labels.text((margin + 14, y + 32), sub, 14, (85, 85, 95))
         s1 = paper_strip(
             strip_w - 28,
             178,
@@ -266,8 +266,7 @@ def audit_5_profiles(reg) -> dict:
         # Shift strip down so line 1 baseline (5.4mm) sits near top rule
         canvas[y + 56 : y + 56 + 174, margin + 14 : margin + 14 + strip_w - 28] = s1[0:174]
 
-        res2 = synth.render(
-            p,
+        res2 = renderer.render(
             RenderTextRequest(
                 profile_id=p.id,
                 text=REPEAT_TORTURE,
@@ -308,6 +307,8 @@ def audit_5_profiles(reg) -> dict:
                 "size_ac1": round(ac1, 3),
                 "uniqueness": round(p.uniqueness_score, 1),
                 "gen_ms": round(gen_ms, 1),
+                "actual_connected_ratio": round(connected, 4),
+                "letters_per_body_stroke": round(chars_per_stroke, 3),
             }
         )
         y += card_h + 14

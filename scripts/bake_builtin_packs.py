@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import string
 import sys
 import time
@@ -198,6 +199,57 @@ def bake_all(
                 added += n
                 pack.info.license += f"; {n} missing glyphs from {did} (SIL OFL 1.1)"
         if pid == "propis":
+            # The original open «о» resembles a u-shaped letter. Keep the
+            # lead-in and exit, but close the oval along its upper shoulder.
+            oval = [
+                (0.0, 0.0),
+                (0.12, -0.38),
+                (0.22, -0.75),
+                (0.28, -0.90),
+                (0.35, -0.97),
+                (0.44, -0.98),
+                (0.53, -0.94),
+                (0.59, -0.84),
+                (0.63, -0.69),
+                (0.64, -0.51),
+                (0.62, -0.34),
+                (0.57, -0.19),
+                (0.50, -0.08),
+                (0.42, -0.02),
+                (0.33, -0.02),
+                (0.25, -0.07),
+                (0.19, -0.17),
+                (0.15, -0.31),
+                (0.14, -0.48),
+                (0.15, -0.64),
+                (0.19, -0.78),
+                (0.25, -0.89),
+                (0.35, -0.97),
+                (0.44, -0.98),
+                (0.53, -0.94),
+                (0.59, -0.84),
+                (0.69, -0.80),
+            ]
+            pack.glyphs["о"][0].strokes = [oval]
+            pack.glyphs["о"][0].bbox_x = None
+            # Physical endpoints, not the nominal spacing anchors from the
+            # source. Secondary diacritics remain post-strokes.
+            for ch in "абвгдеёзийклмнопрстуцыьэюя":
+                for allo in pack.glyphs.get(ch, []):
+                    if not allo.id.startswith("propis_") or len(allo.strokes) != 1:
+                        continue
+                    st = allo.strokes[0]
+                    if len(st) < 2:
+                        continue
+                    allo.entry, allo.exit = st[0], st[-1]
+
+                    def unit(a: tuple[float, float], b: tuple[float, float]) -> tuple[float, float]:
+                        dx, dy = b[0] - a[0], b[1] - a[1]
+                        length = max(1e-9, math.hypot(dx, dy))
+                        return (dx / length, dy / length)
+
+                    allo.entry_tangent = unit(st[0], st[1])
+                    allo.exit_tangent = unit(st[-2], st[-1])
             # Hand-drawn monoline digits replace noisy outline-skeleton donors.
             # The open bowls distinguish 3 from 8 and 5 from 6.
             for ch, points in {
