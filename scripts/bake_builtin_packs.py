@@ -400,6 +400,10 @@ def bake_all(
                         strokes=[points, [(0.52, -1.03), (0.52, -0.08)]] if ch == "4" else [points],
                     )
                 ]
+        if pid in {"scan_student", "propis"}:
+            from backend.app.services.handwriting.stroke_cleanup import remove_micro_fragments
+
+            print(f"  cleaned {remove_micro_fragments(pack)} tiny fragments from {pid}")
         cov, miss = pack.coverage_of(REQUIRED_KRN_CHARS)
         pack.info.coverage = cov
         pack.info.missing_required = miss

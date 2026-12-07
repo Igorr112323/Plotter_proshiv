@@ -1496,13 +1496,18 @@ def import_stroke_pack(
         else (Path(source).suffix.lower() if isinstance(source, (str, Path)) else ".ttf")
     )
     if ext == ".svg":
-        return import_svg_font(
+        pack = import_svg_font(
             source, pack_id=pack_id, name_ru=name_ru or "SVG шрифт", options=options, info_kw=info_kw
         )
-    if ext == ".jhf":
-        return import_hershey_jhf(
+    elif ext == ".jhf":
+        pack = import_hershey_jhf(
             source, pack_id=pack_id, name_ru=name_ru or "Hershey шрифт", options=options, info_kw=info_kw
         )
-    if ext in (".ttf", ".otf", ".woff", ".woff2"):
-        return import_outline_font(source, pack_id=pack_id, name_ru=name_ru, options=options, info_kw=info_kw)
-    raise ValueError(f"Неподдерживаемый формат шрифта: {ext or 'unknown'} (.ttf/.otf/.woff/.svg/.jhf)")
+    elif ext in (".ttf", ".otf", ".woff", ".woff2"):
+        pack = import_outline_font(source, pack_id=pack_id, name_ru=name_ru, options=options, info_kw=info_kw)
+    else:
+        raise ValueError(f"Неподдерживаемый формат шрифта: {ext or 'unknown'} (.ttf/.otf/.woff/.svg/.jhf)")
+    from backend.app.services.handwriting.stroke_cleanup import remove_micro_fragments
+
+    remove_micro_fragments(pack)
+    return pack

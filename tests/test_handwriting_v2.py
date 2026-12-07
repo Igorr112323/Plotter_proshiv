@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import sqlite3
 from pathlib import Path
@@ -1017,3 +1018,36 @@ def test_batch_import_isolates_failures_and_reports_preview(client: TestClient) 
     assert good["preview"]["strokes_mm"]
     assert "0.225" in good["preview"]["svg"]
     assert client.delete(f"/api/handwriting/packs/{good['summary']['info']['pack_id']}").status_code == 200
+
+
+def test_micro_fragment_cleanup_preserves_diacritics_and_main_strokes() -> None:
+    from backend.app.services.handwriting.stroke_cleanup import remove_micro_fragments
+
+    pack = get_pack_store().get("scan_student").model_copy(deep=True)
+    # Test both a detached artifact and a legitimate diacritic dot, independently
+    # of the current baked scan data.
+    letter = pack.glyphs["к"][0]
+    diacritic = pack.glyphs["ё"][0]
+    tiny = [(3.0, 0.0), (3.01, 0.0)]
+    letter.strokes.append(tiny)
+    diacritic.post.append(tiny)
+    body_before = len(letter.strokes)
+    assert remove_micro_fragments(pack) >= 1
+    assert len(letter.strokes) == body_before - 1
+    assert diacritic.post[-1] == tiny
+    assert letter.strokes
+
+
+def test_baked_scan_and_copybook_have_no_tiny_detached_fragments() -> None:
+    import math
+
+    for name in ("scan_student", "propis"):
+        pack = get_pack_store().get(name)
+        for ch, allos in pack.glyphs.items():
+            if ch in "ёЁйЙ.,:;!?ijIJ":
+                continue
+            for allo in allos:
+                if len(allo.strokes) <= 1:
+                    continue
+                for st in allo.strokes + allo.post:
+                    assert len(st) > 2 or sum(math.dist(a, b) for a, b in itertools.pairwise(st)) >= 0.08

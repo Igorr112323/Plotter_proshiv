@@ -244,3 +244,5 @@ python -m backend.app.services.handwriting.online_export --out local-data/online
 - [ ] **Этап 8** — Финальная полировка UI/производительности, проверка Windows-релиза и артефактов.
 
 Подробнее: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/PLOTTER_INTEGRATION.md`](docs/PLOTTER_INTEGRATION.md) · [`samples/README.md`](samples/README.md).
+
+> **Этап 4.6 не закрыт.** Автогенерация использует одну базу и не смешивает `scan_student` с `propis`; доступен пакетный импорт пользовательских файлов. Микрофрагменты очищаются консервативно, однако качество связок и импортированных скелетов ещё не прошло визуальную приёмку. Тест 200 последовательных профилей пока выявляет предупреждение Anti-Collision; заявленную выше скорость для такой серии после перехода на одну базу необходимо перепроверить. Подробности — в [`docs/cursive_gate_notes.md`](docs/cursive_gate_notes.md).

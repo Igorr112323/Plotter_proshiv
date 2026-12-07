@@ -196,7 +196,7 @@
     "tags": [],
     "description_ru": "",
     "allographs": 153,
-    "size_bytes": 31728
+    "size_bytes": 31568
   },
   {
     "pack_id": "scan_student",
@@ -219,7 +219,7 @@
     "tags": [],
     "description_ru": "",
     "allographs": 348,
-    "size_bytes": 75843
+    "size_bytes": 75395
   },
   {
     "pack_id": "shantell_italic",
