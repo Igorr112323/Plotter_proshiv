@@ -813,7 +813,14 @@ class ProfileRegistry:
                 if not isinstance(hab, list) or len(hab) != HABIT_DIM:
                     hab = encode_habit_vector(**item.get("v2", {}))
                 rfvs.append(np.asarray([fv], dtype=np.float32))
-                rsigs.append(_encode_signature(item.get("sig", {}), lib)[None, :])
+                encoded_sig = item.get("sig_encoded")
+                if not (
+                    isinstance(encoded_sig, list)
+                    and len(encoded_sig) == len(SIGNATURE_CHARS)
+                    and all(isinstance(v, int) and 0 <= v <= 20 for v in encoded_sig)
+                ):
+                    encoded_sig = _encode_signature(item.get("sig", {}), lib).tolist()
+                rsigs.append(np.asarray([encoded_sig], dtype=np.int16))
                 rhabs.append(np.asarray([hab], dtype=np.float32))
                 ids.append(str(item.get("id", "recent")))
                 names.append(str(item.get("name", "Недавний черновик")))
@@ -1121,6 +1128,7 @@ class ProfileRegistry:
                     "arch": profile.archetype,
                     "fv": profile.feature_vector,
                     "sig": profile.allograph_signature,
+                    "sig_encoded": cand_sig[best_idx].tolist(),
                     "hab": cand_hab[best_idx].tolist(),
                 }
             )

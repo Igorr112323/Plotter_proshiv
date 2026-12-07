@@ -655,7 +655,8 @@ class PackTextRenderer:
         dx, dy = p3[0] - p0[0], p3[1] - p0[1]
         if not (0.02 * xh <= dx <= 0.35 * xh and abs(dy) <= 0.25 * xh):
             return None
-        if not (0 <= p0[1] <= 0.35 * xh and 0 <= p3[1] <= 0.35 * xh):
+        # Glyph y grows downward: the lower zone above the baseline is negative.
+        if not (-0.35 * xh <= p0[1] <= 0 and -0.35 * xh <= p3[1] <= 0):
             return None
         # The whole bridge lies between full transformed x extents. This is
         # conservative but proves it cannot cut through either glyph bbox.

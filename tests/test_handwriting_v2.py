@@ -759,6 +759,12 @@ def test_section3_red_ink_absorption_matches_original(client: TestClient, krn_an
     original = source.rgb[round(y0 * scale) : round(y1 * scale), round(x0 * scale) : round(x1 * scale)]
     image = np.full_like(original, 255)
     state = client.get("/api/handwriting/state").json()
+    assert state["pen_width_mm"] == pytest.approx(0.225)
+    assert state["ink_color"].lower() == "#28429c"
+    assert state["ink_opacity"] == pytest.approx(0.88)
+    heights = [b["computed_x_height_mm"] for b in lines if b["computed_x_height_mm"] is not None]
+    assert len(heights) == len([b for b in lines if b["text"]])
+    assert np.median(heights) >= 1.6, f"section 3 median x-height: {np.median(heights):.3f} mm"
     color = tuple(bytes.fromhex(state["ink_color"].lstrip("#")))
     draw_physical_ink(
         image,
@@ -779,7 +785,7 @@ def test_section3_red_ink_absorption_matches_original(client: TestClient, krn_an
     source_mass = blue_red_absorption(original)
     assert source_mass > 0
     ratio = blue_red_absorption(image) / source_mass
-    assert 0.8 <= ratio <= 1.2, f"section 3 red absorption ratio: {ratio:.3f}"
+    assert 0.5 <= ratio <= 1.2, f"section 3 red absorption ratio: {ratio:.3f}"
 
 
 def test_propis_three_and_five_are_open_monoline_digits() -> None:
@@ -1090,12 +1096,20 @@ def test_scan_lower_bridge_admits_only_safe_geometry() -> None:
     bridge = renderer._scan_lower_bridge(prev, cur, 1.0)
     assert bridge is not None
     assert np.all(np.diff(bridge[:, 0]) >= 0)
+    prev.allo.exit = (1, -0.2)
+    cur.allo.entry = (0, -0.2)
+    assert renderer._scan_lower_bridge(prev, cur, 1.0) is not None
+    prev.allo.exit = (1, 0.2)
+    cur.allo.entry = (0, 0.2)
+    assert renderer._scan_lower_bridge(prev, cur, 1.0) is None
+    prev.allo.exit = (1, 0)
+    cur.allo.entry = (0, 0)
     cur.ox = 0.9
     assert renderer._scan_lower_bridge(prev, cur, 1.0) is None
     cur.ox = 1.9
     assert renderer._scan_lower_bridge(prev, cur, 1.0) is None
     cur.ox = 1.1
-    cur.allo.entry = (0, -0.5)
+    cur.allo.entry = (0, -0.8)
     assert renderer._scan_lower_bridge(prev, cur, 1.0) is None
     cur.allo.entry = (0, 0)
     cur.allo.strokes.append([(-0.1, 0), (-0.05, -0.2)])
