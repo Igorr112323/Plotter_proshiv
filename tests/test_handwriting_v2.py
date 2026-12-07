@@ -932,15 +932,67 @@ def test_propis_closed_o_and_physical_single_stroke_join() -> None:
 
     trace: list[tuple[str, list[set[int]]]] = []
     result = renderer.render(
-        RenderTextRequest(profile_id=profile.id, text="момент", max_width_mm=120, baseline_y_mm=10),
+        RenderTextRequest(profile_id=profile.id, text="мото", max_width_mm=120, baseline_y_mm=10),
         seed_salt=1,
         stroke_audit=trace,
     )
-    # All six letters actually occupy one final pen-down polyline, not merely
-    # a planned join flag; no detached strokes or diacritics occur in this word.
+    # Four letters occupy one actual final pen-down polyline; a 4–7 letter
+    # wrist chunk may intentionally break a longer word such as «момент».
     assert len(result.strokes_mm) == 1
     assert len(result.strokes_mm[0]) > 50
-    assert trace == [("момент", [{0, 1, 2, 3, 4, 5}])]
-    assert measure_stroke_continuity(trace) == (1.0, 6.0)
+    assert trace == [("мото", [{0, 1, 2, 3}])]
+    assert measure_stroke_continuity(trace) == (1.0, 4.0)
     # A detached bridge or body must never count as a joined pair.
     assert measure_stroke_continuity([("аб", [{0}, set(), {1}])]) == (0.0, 1.0)
+
+
+def test_scanned_stitch_preserves_source_segments_and_merges_nearby_fragments() -> None:
+    from backend.app.services.handwriting.pack_models import PackAllograph
+    from backend.app.services.handwriting.scan_stitch import stitch_scan_allograph
+
+    original = PackAllograph(
+        id="scan_student_test",
+        advance=1.2,
+        strokes=[[(0.0, 0.0), (0.3, 0.0)], [(0.34, 0.0), (0.8, 0.0)], [(0.4, -0.6), (0.4, -0.2)]],
+    )
+    result = stitch_scan_allograph(original)
+    assert len(result.strokes) == 2
+    assert result.strokes[0][0] == (0.0, 0.0)
+    assert result.strokes[0][-1] == (0.8, 0.0)
+    assert result.entry == result.strokes[0][0]
+    assert result.exit == result.strokes[0][-1]
+    assert result.strokes[1] == original.strokes[2]
+
+
+@pytest.mark.parametrize(
+    "base,donors,width",
+    [
+        ("propis", [], 1.0),
+        ("scan_student", [], 1.0),
+        ("propis", ["scan_student"], 1.0),
+        ("scan_student", ["propis"], 1.27),
+    ],
+)
+def test_cursive_actual_paths_are_connected_on_krn(base: str, donors: list[str], width: float) -> None:
+    from backend.app.services.handwriting.synth_pack import measure_stroke_continuity
+
+    text = (
+        "предназначена для скашивания высокоурожайных и полеглых трав, "
+        "а также мелкого кустарника с укладкой скошенной массы в прокос."
+    )
+    profile = _v2_profile(base, connectivity=0.8, aspect_ratio=width).model_copy(
+        update={
+            "donor_pack_ids": donors,
+            "hybrid_mix": [0.35] if donors else [],
+        }
+    )
+    renderer = PackTextRenderer(resolve_profile_pack(profile, get_pack_store()), profile)
+    trace: list[tuple[str, list[set[int]]]] = []
+    result = renderer.render(
+        RenderTextRequest(profile_id=profile.id, text=text, max_width_mm=1000),
+        seed_salt=1,
+        stroke_audit=trace,
+    )
+    assert sum(len(owners) for _, owners in trace) == len(result.strokes_mm)
+    ratio, _ = measure_stroke_continuity(trace)
+    assert ratio >= 0.60, (base, donors, width, ratio)

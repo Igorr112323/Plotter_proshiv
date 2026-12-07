@@ -130,6 +130,11 @@ def bake_all(
             # its crossbar. Keep the other scanned allographs, not a fake glyph.
             for ch, bad_id in (("б", "scan_student_v1"), ("4", "scan_student_v3")):
                 pack.glyphs[ch] = [a for a in pack.glyphs[ch] if a.id != bad_id]
+            from backend.app.services.handwriting.scan_stitch import stitch_scan_allograph
+
+            for ch in "абвгдеёжзийклмнопрстуфхцчшщъыьэюя":
+                if ch in pack.glyphs:
+                    pack.glyphs[ch] = [stitch_scan_allograph(a) for a in pack.glyphs[ch]]
         else:
             opts: ImporterOptions = DEFAULT_OPTIONS
             if pid == "shantell_italic":

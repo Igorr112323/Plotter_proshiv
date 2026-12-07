@@ -262,6 +262,17 @@ def measure_upper_height(pack: StrokePack) -> float:
     return float(np.median(hs)) if hs else float(pack.info.cap_height)
 
 
+def measure_lower_body_height(pack: StrokePack) -> float:
+    """Median visible body height, clipping ascenders and descenders."""
+    heights: list[float] = []
+    for ch in "аеимнопрстш":
+        for allo in pack.glyphs.get(ch, []):
+            ys = [y for st in allo.strokes for _, y in st if -1.2 <= y <= 0.15]
+            if ys:
+                heights.append(max(ys) - min(ys))
+    return float(np.median(heights)) if heights else 1.0
+
+
 def resolve_profile_pack(profile: HandwritingProfile, store: PackStore) -> StrokePack:
     """Materialize pure base or compatible 2–3 pack hybrid + personal letter bias (cached)."""
     base_id = profile.base_pack_id or "balsamiq_italic"
@@ -308,7 +319,11 @@ def resolve_profile_pack(profile: HandwritingProfile, store: PackStore) -> Strok
         uppers = [measure_upper_height(sp) for sp in src_packs]
         target_cap = sum(w * u for w, u in zip(src_weights, uppers, strict=True))
         target_adv = sum(w * sp.info.mean_advance for w, sp in zip(src_weights, src_packs, strict=True))
-        # (sx_all, sy_upper) per source: lowercase/digits keep sy=1.0; caps harmonized gently.
+        cursive_mix = all(sp.info.pack_category == "cursive" for sp in src_packs)
+        lower_heights = [measure_lower_body_height(sp) for sp in src_packs]
+        target_lower = sum(w * h for w, h in zip(src_weights, lower_heights, strict=True))
+        lower_scales = [target_lower / max(0.1, h) if cursive_mix else 1.0 for h in lower_heights]
+        # (sx_all, sy_upper) per source; lowercase uses measured body heights.
         src_scales: list[tuple[float, float]] = [
             (
                 float(np.clip(target_adv / max(0.1, sp.info.mean_advance), 0.90, 1.10)),
@@ -347,10 +362,10 @@ def resolve_profile_pack(profile: HandwritingProfile, store: PackStore) -> Strok
             is_upper = ch.isalpha() and ch.isupper()
             if src >= 0 and ch in donor_packs[src].glyphs:
                 dsx, dsy_upper = donor_scales[src]
-                dsy = dsy_upper if is_upper else 1.0
+                dsy = dsy_upper if is_upper else (lower_scales[src + 1] if ch.islower() else 1.0)
                 allos = [transform_allograph(a, sx=dsx, sy=dsy) for a in donor_packs[src].glyphs[ch]]
             elif ch in base.glyphs:
-                bsy = base_sy_upper if is_upper else 1.0
+                bsy = base_sy_upper if is_upper else (lower_scales[0] if ch.islower() else 1.0)
                 allos = [transform_allograph(a, sx=base_sx, sy=bsy) for a in base.glyphs[ch]]
             else:
                 continue
@@ -373,6 +388,11 @@ def resolve_profile_pack(profile: HandwritingProfile, store: PackStore) -> Strok
             source_format="hybrid",
             license="; ".join(dict.fromkeys([base.info.license, *(dp.info.license for dp in donor_packs)])),
             builtin=base.info.builtin and all(dp.info.builtin for dp in donor_packs),
+            pack_category=(
+                "cursive"
+                if all(sp.info.pack_category == "cursive" for sp in src_packs)
+                else base.info.pack_category
+            ),
             connected=conn_score >= 0.45,
             cap_height=round(target_cap, 4),
             ascender_height=base.info.ascender_height,

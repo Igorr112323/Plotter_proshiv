@@ -64,6 +64,7 @@ class _PackChar:
     foot_drop_mm: float
     gap_after_mm: float
     connect_from_prev: bool = False
+    break_reason: str = ""
     letter_ord: int = 0
     ox: float = 0.0
     min_x_norm: float = 0.0
@@ -178,6 +179,17 @@ def _physical_copybook_path(a: PackAllograph) -> bool:
         return False
     st = a.strokes[0]
     return math.dist(a.entry, st[0]) < 1e-4 and math.dist(a.exit, st[-1]) < 1e-4
+
+
+def _physical_scan_path(a: PackAllograph) -> bool:
+    if not a.id.startswith("scan_student_") or not a.strokes or len(a.strokes[0]) < 2:
+        return False
+    st = a.strokes[0]
+    return math.dist(a.entry, st[0]) < 1e-4 and math.dist(a.exit, st[-1]) < 1e-4
+
+
+def _physical_cursive_path(a: PackAllograph) -> bool:
+    return _physical_copybook_path(a) or _physical_scan_path(a)
 
 
 def _can_join(
@@ -302,6 +314,9 @@ class PackTextRenderer:
                 prev_ch: str | None = None
                 prev_allo_id: str | None = None
                 alpha_ord = 0
+                chain_length = 1
+                pause_rng = rng_for(self.profile.seed, page_index, li_raw, g_wi, seed_salt + 0x33)
+                wrist_limit = int(pause_rng.integers(4, 8))
                 for ci, ch in enumerate(tok):
                     rng = rng_for(self.profile.seed, page_index, li_raw, g_wi, ci, seed_salt + 0x32)
                     allo = _pick_allograph(
@@ -361,6 +376,24 @@ class PackTextRenderer:
                             rng,
                             n_alpha,
                         )
+                        prev = chars[-1]
+                        if (
+                            self.pack.info.pack_category == "cursive"
+                            and prev.ch in "абвгдеёзийклмнопрстуцыьшщчюя"
+                            and pc.ch in "абвгдеёзийклмнопрстуцыьшщчюя"
+                            and prev.allo.ligature_allowed
+                            and pc.allo.ligature_allowed
+                            and _physical_cursive_path(prev.allo)
+                            and _physical_cursive_path(pc.allo)
+                        ):
+                            pc.connect_from_prev = chain_length < wrist_limit
+                            if not pc.connect_from_prev:
+                                pc.break_reason = "wrist_chunk"
+                        if pc.connect_from_prev:
+                            chain_length += 1
+                        else:
+                            chain_length = 1
+                            wrist_limit = int(pause_rng.integers(4, 8))
                     chars.append(pc)
                     prev_ch, prev_allo_id = ch, allo.id
                 if chars:
@@ -498,6 +531,8 @@ class PackTextRenderer:
                 # entry/exit flourish. At small sizes reserve extra pen clearance.
                 min_air = max(0.06 * xh, 0.17)
                 target_air = max(min_air, min(0.12 * xh, prev.gap_after_mm))
+                if xh < 1.35:
+                    target_air += 0.06 * xh
                 cur.ox = (
                     prev.ox + prev.core_right_mm * sx_mul + target_air * sx_mul - cur.core_left_mm * sx_mul
                 )
@@ -553,8 +588,8 @@ class PackTextRenderer:
 
         if (
             self.pack.info.pack_category == "cursive"
-            and _physical_copybook_path(prev.allo)
-            and _physical_copybook_path(cur.allo)
+            and _physical_cursive_path(prev.allo)
+            and _physical_cursive_path(cur.allo)
         ):
             # Preserve endpoint tangent directions and use bounded handles;
             # the following glyph starts at the exact end of this curve.
@@ -598,6 +633,7 @@ class PackTextRenderer:
         hurry = kin.hurry
         strokes: list[list[PointMm]] = []
         deferred: list[tuple[_PackChar, np.ndarray]] = []
+        deferred_body: list[tuple[_PackChar, np.ndarray, int]] = []
         chars = wp.chars
         line_slope = style.baseline_slope
         word_slope = wp.micro_slope
@@ -720,6 +756,11 @@ class PackTextRenderer:
                     continue
                 sub = st[lead_k:] if (si == 0 and fused and lead_k > 0) else st
                 pts = self._poly_local(pc, sub, sx_mul)
+                if si > 0 and self.pack.info.pack_category == "cursive" and _physical_scan_path(pc.allo):
+                    # Preserve all secondary scan fragments, but draw them after
+                    # the word's primary body so they cannot interrupt a join.
+                    deferred_body.append((pc, pts, i))
+                    continue
                 if open_chain is not None and open_owner is pc:
                     if fused and si == 0:
                         append_chain(pts[1:])
@@ -769,6 +810,12 @@ class PackTextRenderer:
                         open_chain = tail_arr
                         open_owner = last
         close_open()
+
+        for pc_owner, body, owner_index in deferred_body:
+            before = len(strokes)
+            flush_piece(body, pc_owner)
+            if stroke_owners is not None and len(strokes) > before:
+                stroke_owners.append({owner_index})
 
         # Human writing order: dots of «ё», breve of «й», detached bars after the word body
         for pc_owner, tpost in deferred:
