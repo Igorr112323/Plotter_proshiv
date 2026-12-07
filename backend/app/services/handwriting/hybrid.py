@@ -120,6 +120,10 @@ def sample_personal_bias(rng: np.random.Generator) -> dict[str, float]:
 def packs_compatible(a: str, b: str) -> bool:
     if a == b:
         return True
+    # No other base has been explicitly validated against these handwriting
+    # sources (or user imports). Avoid silently blending unrelated hands.
+    if {a, b} & {"propis", "scan_student"} or a.startswith("user_") or b.startswith("user_"):
+        return False
     sa = "c" if a in _CONNECTED_FAST or a in ("propis", "user") else ("s" if a in _SEMI_PRINT else "t")
     sb = "c" if b in _CONNECTED_FAST or b in ("propis", "user") else ("s" if b in _SEMI_PRINT else "t")
     if a.startswith("user_") or b.startswith("user_"):
@@ -285,10 +289,15 @@ def resolve_profile_pack(profile: HandwritingProfile, store: PackStore) -> Strok
         donors = ()
         mixes = ()
     else:
-        alive = [d for d in donors if store.path_for(d) is not None]
-        if len(alive) != len(donors):
-            donors = tuple(alive)
-            mixes = mixes[: len(donors)]
+        # Filter paired ids and weights together: old profiles may already
+        # contain combinations which are no longer visually compatible.
+        available = [
+            (d, mixes[i] if i < len(mixes) else 0.0)
+            for i, d in enumerate(donors)
+            if store.path_for(d) is not None and packs_compatible(base_id, d)
+        ]
+        donors = tuple(d for d, _ in available)
+        mixes = tuple(w for _, w in available)
     if not donors and not bias_items:
         return store.get(base_id)
     key = (base_id, donors, mixes, bias_items, int(profile.seed) % 4099)

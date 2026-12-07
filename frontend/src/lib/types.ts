@@ -568,6 +568,16 @@ export interface RenderTextResponse {
   truncated?: boolean;
 }
 
+export interface BatchPackImportResult {
+  filename: string;
+  summary: PackSummary | null;
+  cyrillic_coverage: number;
+  cyrillic_total: number;
+  preview: RenderTextResponse | null;
+  warning: string | null;
+  error: string | null;
+}
+
 export interface DemoSheetRequest {
   profile_id?: string | null;
   profile?: HandwritingProfile | null;

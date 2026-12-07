@@ -33,7 +33,6 @@ from backend.app.services.handwriting.hybrid import (
     ALL_BASE_POOL,
     BIAS_CHARS,
     packs_compatible,
-    sample_donors_for_base,
     sample_personal_bias_batch,
 )
 from backend.app.services.handwriting.models import (
@@ -885,41 +884,33 @@ class ProfileRegistry:
                 # mutated here; Pydantic validates/copies the winning profile.
                 weights_all[j][ch] = norm_w
 
-        # Spread K candidates evenly across the archetype's compatible StrokePack bases
-        available = {i.pack_id for i in get_pack_store().list_packs()}
-        pool = [pid for pid in ("propis", "scan_student") if pid in available]
+        # A generated hand is one coherent base, never a family-wise mix of
+        # incompatible scan and copybook forms. User-marked cursive packs may
+        # join the pool; propis remains explicitly available for manual use.
+        infos = get_pack_store().list_packs()
+        pool = [
+            i.pack_id
+            for i in infos
+            if i.pack_id == "scan_student" or (not i.builtin and i.pack_category == "cursive")
+        ]
         if not pool:
-            raise RuntimeError("Нет доступных встроенных прописных баз")
+            raise RuntimeError("Нет доступных прописных баз")
         order = list(pool)
         rng.shuffle(order)
         biases = sample_personal_bias_batch(rng, k)
-        compat_by_base = {
-            b: ([p for p in pool if p != b and packs_compatible(b, p)] or [p for p in pool if p != b])
-            for b in pool
-        }
         pack_specs: list[tuple[str, list[str], list[float], dict[str, float]]] = []
         styles: list[dict[str, float]] = []
         for j in range(k):
             base = order[j % len(order)]
-            donors, mixes = sample_donors_for_base(
-                base, tuple(pool), rng, available, compat_override=compat_by_base[base]
-            )
             bias = biases[j]
-            pack_specs.append((base, donors, mixes, bias))
+            pack_specs.append((base, [], [], bias))
             d = dict(defaults)
             for key, arr in cols.items():
                 lo, hi = STYLE_BOUNDS[key]
                 d[key] = round(float(min(hi, max(lo, arr[j]))), 5)
-            if base == "scan_student":
-                d["aspect_ratio"] = round(max(float(d["aspect_ratio"]), 0.96), 5)
-                d["connectivity"] = round(min(float(d["connectivity"]), 0.42), 5)
-            elif base == "propis":
-                d["connectivity"] = round(max(float(d["connectivity"]), 0.78), 5)
-                d["slant_deg"] = round(max(float(d["slant_deg"]), 14.0), 5)
-            elif base in ("gost_a", "gost_b"):
-                d["connectivity"] = round(min(float(d["connectivity"]), 0.25), 5)
-                if base == "gost_b":
-                    d["slant_deg"] = round(float(np.clip(d["slant_deg"], -3.0, 4.0)), 5)
+            d["aspect_ratio"] = round(float(np.clip(d["aspect_ratio"], 0.88, 1.12)), 5)
+            d["slant_deg"] = round(float(np.clip(d["slant_deg"], 4.0, 22.0)), 5)
+            d["hurry"] = round(float(np.clip(d["hurry"], 0.05, 0.42)), 5)
             styles.append(d)
         return styles, sigs, weights_all, pack_specs
 

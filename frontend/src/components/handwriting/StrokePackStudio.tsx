@@ -11,10 +11,11 @@ import {
 } from 'lucide-react';
 import { useHandwritingStore } from '../../store/useHandwritingStore';
 import { useAppStore } from '../../store/useAppStore';
+import { api } from '../../lib/api';
 import { INK_PRESETS, PEN_PRESETS } from '../../lib/ink';
 import { Slider } from '../ui/Slider';
 import { cn } from '../../lib/utils';
-import type { HandwritingProfile, InkPreset, PackSummary, PenPresetId } from '../../lib/types';
+import type { BatchPackImportResult, HandwritingProfile, InkPreset, PackSummary, PenPresetId } from '../../lib/types';
 
 const ACCEPTED_EXTS = ['.ttf', '.otf', '.woff', '.woff2', '.svg', '.jhf'];
 const PRESET_ORDER: PenPresetId[] = ['pdf_ballpoint', 'fine', 'ballpoint', 'gel', 'fineliner'];
@@ -28,7 +29,6 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
   const packs = useHandwritingStore((s) => s.packs);
   const packsLoaded = useHandwritingStore((s) => s.packsLoaded);
   const loadPacks = useHandwritingStore((s) => s.loadPacks);
-  const importPack = useHandwritingStore((s) => s.importPack);
   const deletePack = useHandwritingStore((s) => s.deletePack);
   const importingPack = useHandwritingStore((s) => s.importingPack);
   const patchPackConfig = useHandwritingStore((s) => s.patchPackConfig);
@@ -39,6 +39,11 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
   const patchSettings = useAppStore((s) => s.patchSettings);
   const pushToast = useAppStore((s) => s.pushToast);
 
+  const [batchResults, setBatchResults] = useState<BatchPackImportResult[]>([]);
+  const [batchProgress, setBatchProgress] = useState(0);
+  const [batchTotal, setBatchTotal] = useState(0);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [markCursive, setMarkCursive] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [showOtherPacks, setShowOtherPacks] = useState(false);
   const penUnlocked = useAppStore((s) => s.penUnlocked);
@@ -65,15 +70,24 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
     p.info.pack_id === baseId || donors.includes(p.info.pack_id));
 
   const handleFiles = async (files: FileList | File[] | null | undefined) => {
-    const file = files?.[0];
-    if (!file) return;
-    const dot = file.name.lastIndexOf('.');
-    const ext = dot >= 0 ? file.name.slice(dot).toLowerCase() : '';
-    if (!ACCEPTED_EXTS.includes(ext)) {
-      pushToast('Нужен файл .ttf, .otf, .woff, .woff2, .svg или .jhf', 'warning');
-      return;
+    const selected = Array.from(files ?? []);
+    if (!selected.length) return;
+    setBatchResults([]);
+    setBatchProgress(0);
+    setBatchTotal(selected.length);
+    setBatchBusy(true);
+    try {
+      for (const file of selected) {
+        const result = await api.importHandwritingPackBatch([file], markCursive);
+        setBatchResults((previous) => [...previous, ...result]);
+        setBatchProgress((previous) => previous + 1);
+      }
+      await loadPacks();
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : 'Ошибка импорта', 'warning');
+    } finally {
+      setBatchBusy(false);
     }
-    await importPack(file);
   };
 
   const toggleDonor = (id: string) => {
@@ -307,6 +321,9 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
         </>}
       </div>
 
+      <p className="mt-2 text-xs text-secondary">
+        Живые базы для автогенерации: {packs.filter((p) => p.info.pack_id === 'scan_student' || (!p.info.builtin && p.info.pack_category === 'cursive')).length} / 30. Вариации одной базы не считаются отдельными почерками; для 30 нужны новые реальные базы.
+      </p>
       {/* Drag & drop font import */}
       <div className="mt-2 border-t border-hairline pt-2.5">
         <div
@@ -321,7 +338,7 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
             setDragOver(false);
             if (!locked) void handleFiles(e.dataTransfer.files);
           }}
-          onClick={() => !locked && !importingPack && fileRef.current?.click()}
+          onClick={() => !locked && !importingPack && !batchBusy && fileRef.current?.click()}
           onKeyDown={(e) => {
             if ((e.key === 'Enter' || e.key === ' ') && !locked) {
               e.preventDefault();
@@ -339,14 +356,14 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
             locked && 'pointer-events-none opacity-50',
           )}
         >
-          {importingPack ? (
+          {importingPack || batchBusy ? (
             <Loader2 size={16} className="shrink-0 animate-spin-slow text-accent" />
           ) : (
             <FileUp size={16} strokeWidth={1.8} className="shrink-0 text-accent" />
           )}
           <div className="min-w-0 flex-1">
             <p className="text-[12px] font-medium text-primary">
-              {importingPack
+              {importingPack || batchBusy
                 ? 'Разбор контуров и центростремительных линий…'
                 : 'Перетащите свой шрифт или нажмите'}
             </p>
@@ -357,6 +374,7 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
           <input
             ref={fileRef}
             type="file"
+            multiple
             accept={ACCEPTED_EXTS.join(',')}
             className="hidden"
             data-testid="pack-import-input"
@@ -366,6 +384,19 @@ export function StrokePackStudio({ profile }: { profile: HandwritingProfile }) {
             }}
           />
         </div>
+
+        <label className="mt-2 flex items-center gap-2 text-xs text-secondary">
+          <input type="checkbox" checked={markCursive} onChange={(e) => setMarkCursive(e.target.checked)} />
+          Пометить импортируемые базы как рукописные (cursive)
+        </label>
+        {(batchBusy || batchResults.length > 0) && <div className="mt-2 text-xs text-secondary" aria-live="polite">
+          Обработано файлов: {batchProgress} / {batchTotal}
+          {batchResults.map((result, index) => <div key={`${result.filename}-${index}`} className="mt-2">
+            <strong>{result.filename}</strong>: {result.error ?? `${result.summary?.info.pack_category ?? 'без категории'}, кириллица ${result.cyrillic_coverage}/${result.cyrillic_total}`}
+            {result.warning && <p>{result.warning}</p>}
+            {result.preview && <div dangerouslySetInnerHTML={{ __html: result.preview.svg }} />}
+          </div>)}
+        </div>}
 
         {packs.some((p) => !p.info.builtin) && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">

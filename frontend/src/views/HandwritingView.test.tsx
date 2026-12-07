@@ -33,6 +33,7 @@ const { apiMock } = vi.hoisted(() => ({
     listHandwritingPacks: vi.fn(),
     previewHandwritingPack: vi.fn(),
     importHandwritingPack: vi.fn(),
+    importHandwritingPackBatch: vi.fn(),
     deleteHandwritingPack: vi.fn(),
     sampleLetterBias: vi.fn(),
   },
@@ -62,6 +63,10 @@ describe('Stage 3 UI: HandwritingView & SheetCanvas demo layers', () => {
     apiMock.importHandwritingPack.mockResolvedValue(
       makePackSummary('uploaded_font', 'Загруженный шрифт', { builtin: false }),
     );
+    apiMock.importHandwritingPackBatch.mockImplementation(async (files: File[]) => [{
+      filename: files[0].name, summary: makePackSummary('uploaded_font', 'Загруженный шрифт', { builtin: false }),
+      cyrillic_coverage: 33, cyrillic_total: 33, preview: makeRenderResponse('prof-1'), warning: null, error: null,
+    }]);
     apiMock.deleteHandwritingPack.mockResolvedValue({ pack_id: 'my_hand', result: 'deleted' });
     apiMock.commitHandwritingProfile.mockImplementation(async (id: string) =>
       makeProfile({ id, status: 'committed' }),
@@ -250,20 +255,14 @@ describe('Stage 3 UI: HandwritingView & SheetCanvas demo layers', () => {
       ),
     );
 
-    // Drag-and-drop .ttf onto dropzone imports pack and selects it as active base
+    // Multiple files are processed independently and progress is reported.
     const dz = screen.getByTestId('pack-dropzone');
     const ttf = new File([new Uint8Array([0, 1, 0, 0])], 'my_cursive.ttf', { type: 'font/ttf' });
-    fireEvent.drop(dz, { dataTransfer: { files: [ttf] } });
-    await waitFor(() => expect(apiMock.importHandwritingPack).toHaveBeenCalledTimes(1));
-    expect(apiMock.importHandwritingPack.mock.calls[0][0].name).toBe('my_cursive.ttf');
-    expect(useHandwritingStore.getState().draft?.base_pack_id).toBe('uploaded_font');
-    expect(useHandwritingStore.getState().draft?.donor_pack_ids).toEqual([]);
-
-    // Wrong extension rejected before hitting backend
-    fireEvent.drop(dz, {
-      dataTransfer: { files: [new File(['x'], 'notes.txt', { type: 'text/plain' })] },
-    });
-    expect(apiMock.importHandwritingPack).toHaveBeenCalledTimes(1);
+    const second = new File(['font'], 'second.svg', { type: 'image/svg+xml' });
+    fireEvent.drop(dz, { dataTransfer: { files: [ttf, second] } });
+    await waitFor(() => expect(apiMock.importHandwritingPackBatch).toHaveBeenCalledTimes(2));
+    expect(apiMock.importHandwritingPackBatch.mock.calls[0][0][0].name).toBe('my_cursive.ttf');
+    await screen.findByText(/Обработано файлов: 2 \/ 2/);
 
     // Two-step delete of user pack (builtin packs have no delete button)
     const delBtn = screen.getByRole('button', { name: 'Удалить базу Моя рука' });

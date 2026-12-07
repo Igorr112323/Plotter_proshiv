@@ -1,6 +1,7 @@
 import type {
   AnalysisOptions,
   AppSettings,
+  BatchPackImportResult,
   BlockPatchRequest,
   CommitProfileRequest,
   CurrentDocuments,
@@ -226,6 +227,14 @@ export const api = {
     request<Record<string, number>>(
       `/api/handwriting/packs/sample-bias${seed !== undefined ? `?seed=${seed}` : ''}`,
     ),
+  importHandwritingPackBatch: (files: File[], markCursive = false) => {
+    const form = new FormData();
+    files.forEach((file) => form.append('files', file));
+    form.append('mark_cursive', String(markCursive));
+    return request<BatchPackImportResult[]>('/api/handwriting/packs/import-batch', {
+      method: 'POST', body: form,
+    });
+  },
   importHandwritingPack: (
     file: File,
     opts: {

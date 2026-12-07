@@ -192,6 +192,83 @@ def _import_bytes(
     return pack
 
 
+class BatchImportResult(BaseModel):
+    filename: str
+    summary: PackSummary | None = None
+    cyrillic_coverage: int = 0
+    cyrillic_total: int = 33
+    preview: RenderTextResponse | None = None
+    warning: str | None = None
+    error: str | None = None
+
+
+@router.post("/import-batch", response_model=list[BatchImportResult])
+async def import_pack_batch(
+    files: Annotated[list[UploadFile], File()],
+    mark_cursive: Annotated[bool, Form()] = False,
+) -> list[BatchImportResult]:
+    """Import independently; invalid files do not prevent other files succeeding."""
+    results: list[BatchImportResult] = []
+    for file in files:
+        filename = file.filename or "upload"
+        try:
+            if Path(filename).suffix.lower() not in _ALLOWED_EXTS:
+                raise ValueError("Неподдерживаемый формат файла")
+            data = await file.read(_MAX_UPLOAD_BYTES + 1)
+            if not data or len(data) > _MAX_UPLOAD_BYTES:
+                raise ValueError("Пустой файл или файл больше 20 МБ")
+            pack = await run_in_threadpool(
+                _import_bytes,
+                data,
+                filename=filename,
+                name_ru=None,
+                connected=True if mark_cursive else None,
+                deslant=True,
+                fill_missing=False,
+                donor_pack_id="scan_student",
+            )
+            if mark_cursive:
+                pack.info.pack_category = "cursive"
+            cyrillic = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
+            coverage = sum(ch in pack.glyphs for ch in cyrillic)
+            stored = get_pack_store().put_user_pack(pack, source_bytes=data)
+            clear_hybrid_cache()
+            profile = HandwritingProfile(
+                id="batch-preview",
+                name=stored.info.name_ru,
+                seed=4242,
+                base_pack_id=stored.info.pack_id,
+                style=StyleParams(),
+            )
+            req = RenderTextRequest(
+                profile_id=profile.id,
+                text="предназначена",
+                baseline_y_mm=5.5,
+                max_width_mm=170,
+                pen_width_mm=0.225,
+                ink_color="#28429C",
+                ink_opacity=0.88,
+            )
+            preview = await run_in_threadpool(get_synthesizer().render, profile, req)
+            warning = "Качество скелета и связок требует визуальной проверки"
+            if coverage < 33:
+                warning += f"; кириллица: {coverage}/33"
+            results.append(
+                BatchImportResult(
+                    filename=filename,
+                    summary=_summarize(stored),
+                    cyrillic_coverage=coverage,
+                    preview=preview,
+                    warning=warning,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - isolate failures between uploaded files
+            results.append(BatchImportResult(filename=filename, error=str(exc)))
+        finally:
+            await file.close()
+    return results
+
+
 @router.post("/import", response_model=PackSummary)
 async def import_pack(
     file: Annotated[UploadFile, File()],

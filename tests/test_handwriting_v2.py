@@ -299,7 +299,7 @@ def test_hybrid_accepts_three_compatible_donors_and_rejects_incompatible(tmp_pat
             prof.id,
             ProfilePatchRequest(
                 base_pack_id="bellota_italic",
-                donor_pack_ids=["caveat", "bad_script", "propis"],
+                donor_pack_ids=["caveat", "bad_script", "shantell_italic"],
             ),
         )
         assert patched is not None
@@ -996,3 +996,24 @@ def test_cursive_actual_paths_are_connected_on_krn(base: str, donors: list[str],
     assert sum(len(owners) for _, owners in trace) == len(result.strokes_mm)
     ratio, _ = measure_stroke_continuity(trace)
     assert ratio >= 0.60, (base, donors, width, ratio)
+
+
+def test_batch_import_isolates_failures_and_reports_preview(client: TestClient) -> None:
+    raw = NEUCHA_TTF.read_bytes()
+    response = client.post(
+        "/api/handwriting/packs/import-batch",
+        data={"mark_cursive": "true"},
+        files=[
+            ("files", ("bad.exe", b"bad", "application/octet-stream")),
+            ("files", ("batch.ttf", raw, "font/ttf")),
+        ],
+    )
+    assert response.status_code == 200, response.text
+    bad, good = response.json()
+    assert bad["error"]
+    assert good["error"] is None, good
+    assert good["summary"]["info"]["pack_category"] == "cursive"
+    assert good["cyrillic_coverage"] == 33
+    assert good["preview"]["strokes_mm"]
+    assert "0.225" in good["preview"]["svg"]
+    assert client.delete(f"/api/handwriting/packs/{good['summary']['info']['pack_id']}").status_code == 200
