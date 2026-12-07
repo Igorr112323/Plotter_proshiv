@@ -48,8 +48,8 @@ def draw_pen(
     *,
     px_per_mm: float,
     box_mm: tuple[float, float, float, float],
-    ink_color: str = "#2A469F",
-    width_mm: float = 0.21,
+    ink_color: str = "#28429C",
+    width_mm: float = 0.225,
     opacity: float = 0.88,
 ) -> None:
     """Anti-aliased physical pen rendering honoring tip width (mm) and ink opacity."""
@@ -74,8 +74,8 @@ def blank_with_pen(
     px_mm: float,
     strokes: list[list[tuple[float, float]]],
     *,
-    ink_color: str = "#2A469F",
-    width_mm: float = 0.21,
+    ink_color: str = "#28429C",
+    width_mm: float = 0.225,
     opacity: float = 0.88,
 ) -> np.ndarray:
     img = _crop_rgb(blank_rgb, box_mm, blank_s, px_mm)
@@ -166,14 +166,21 @@ def audit_5_profiles(reg) -> dict:
 
     synth = get_synthesizer()
     store = get_pack_store()
-    pen_choices = [("pdf_ballpoint", "#2A469F")] * 5
+    pen_choices = [("pdf_ballpoint", "#28429C")] * 5
+    pack_choices = [
+        ("propis", []),
+        ("scan_student", []),
+        ("propis", ["scan_student"]),
+        ("scan_student", ["propis"]),
+        ("propis", ["scan_student"]),
+    ]
     archetypes = ["school", "compact", "angular", "wide_sweeping", "fast_note"]
     margin, w = 28, 1760
     canvas = np.full((2350, w, 3), 242, np.uint8)
     labels = Labels(w, canvas.shape[0])
     labels.text(
         (margin, 14),
-        "Этап 4.5 — Human Handwriting Engine v2 — 5 сгенерированных «людей» (5 архетипов × 12 реальных баз)",
+        "Этап 4.6 — 5 предварительных прописных профилей (propis и scan_student)",
         26,
     )
     labels.text(
@@ -191,7 +198,18 @@ def audit_5_profiles(reg) -> dict:
         t0 = time.perf_counter()
         gen = reg.generate(GenerateProfileRequest(archetype=arch, seed=4100 + idx * 97, candidates=96))
         gen_ms = (time.perf_counter() - t0) * 1000.0
-        p = reg.patch(gen.profile.id, ProfilePatchRequest(pen_preset=pen_id, ink_color=color))
+        p = reg.patch(
+            gen.profile.id,
+            ProfilePatchRequest(
+                pen_preset=pen_id,
+                ink_color=color,
+                pen_width_mm=0.225,
+                base_pack_id=pack_choices[idx][0],
+                donor_pack_ids=pack_choices[idx][1],
+                hybrid_mix=[0.35] if pack_choices[idx][1] else [],
+                personal_letter_bias={},
+            ),
+        )
         assert p is not None
         p = reg.commit(p.id, CommitProfileRequest(project_name="audit-v2", action="save")) or p
         pack = resolve_profile_pack(p, store)
@@ -204,13 +222,13 @@ def audit_5_profiles(reg) -> dict:
             else ""
         )
         rms, ac1 = _kinematic_stats(p, pack, KRN_SENTENCE + " " + REPEAT_TORTURE)
-        pen_meta = PEN_PRESETS[p.pen_preset]
+        PEN_PRESETS[p.pen_preset]
         card_h = 368
         cv2.rectangle(canvas, (margin, y), (w - margin, y + card_h), (255, 255, 255), -1)
         cv2.rectangle(canvas, (margin, y), (w - margin, y + card_h), (212, 212, 218), 1)
         title = (
             f"{idx + 1}. {arch} — база: {base_name}{donors_txt} — перо {p.pen_preset} "
-            f"{p.pen_width_mm:.2f} мм ({p.ink_color}, α={pen_meta['ink_opacity']:.2f})"
+            f"{p.pen_width_mm:.3f} мм ({p.ink_color}, α=0.88)"
         )
         labels.text((margin + 14, y + 8), title, 18, (30, 35, 48))
         sub = (
@@ -243,7 +261,7 @@ def audit_5_profiles(reg) -> dict:
             px_mm=px_mm,
             ink_color=p.ink_color,
             width_mm=p.pen_width_mm,
-            opacity=float(pen_meta["ink_opacity"]),
+            opacity=0.88,
         )
         # Shift strip down so line 1 baseline (5.4mm) sits near top rule
         canvas[y + 56 : y + 56 + 174, margin + 14 : margin + 14 + strip_w - 28] = s1[0:174]
@@ -269,7 +287,7 @@ def audit_5_profiles(reg) -> dict:
             px_mm=px_mm,
             ink_color=p.ink_color,
             width_mm=p.pen_width_mm,
-            opacity=float(pen_meta["ink_opacity"]),
+            opacity=0.88,
         )
         canvas[y + 238 : y + 238 + 118, margin + 14 : margin + 14 + strip_w - 28] = s2[0:118]
         labels.text(
@@ -320,7 +338,7 @@ def pipeline_zoom_boxes(pg: dict) -> list[tuple[str, tuple[float, float, float, 
     if top:
         y0 = min(b["bbox_mm"][1] for b in top) - 1.2  # start below printed «2. Косилка» heading
         y1 = max(b["target_baseline_mm"] for b in top) + 4.5
-        boxes.append(("Разделы 1–2: «Назначение» и «Агрегатирование»", (24.0, y0, 190.0, y1)))
+        boxes.append(("Разделы 1–2: «Назначение» и «Агрегатирование»", (24.0, y0, 203.0, y1)))
     boxes.append(
         ("Выноски 1–6: цифры на базовой линии Times перед «–»", (24.0, leg_y0 - 5.5, 190.0, leg_y1 + 3.5))
     )
@@ -383,7 +401,7 @@ def audit_vs_original(
     v2 = reg.patch(
         v2.id,
         ProfilePatchRequest(
-            base_pack_id="bellota_italic",
+            base_pack_id="propis",
             donor_pack_ids=[],
             personal_letter_bias={},
             style=StyleParams(
@@ -403,44 +421,65 @@ def audit_vs_original(
     )
     assert v2 is not None
     v2 = reg.commit(v2.id) or v2
+    scan = reg.generate(GenerateProfileRequest(seed=9393, candidates=32)).profile
+    scan = reg.patch(
+        scan.id,
+        ProfilePatchRequest(
+            base_pack_id="scan_student",
+            donor_pack_ids=[],
+            hybrid_mix=[],
+            personal_letter_bias={},
+            style=v2.style.model_dump(),
+        ),
+    )
+    assert scan is not None
+    scan = reg.commit(scan.id) or scan
     pg_v1 = _build_pipeline_page(client, v1.id)
     pg_v2 = _build_pipeline_page(client, v2.id)
+    pg_scan = _build_pipeline_page(client, scan.id)
 
     def all_strokes(pg: dict) -> list[list[tuple[float, float]]]:
         return [s for b in pg["blocks"] if b["source_mode"] != "skip" for s in b["strokes_mm"]]
 
-    st_v1, st_v2 = all_strokes(pg_v1), all_strokes(pg_v2)
+    st_v1, st_v2, st_scan = all_strokes(pg_v1), all_strokes(pg_v2), all_strokes(pg_scan)
     margin, gap = 24, 18
     sheet_w = 560
     sheet_h = round(sheet_w * 297.0 / 210.0)
-    w = margin * 2 + sheet_w * 3 + gap * 2
+    w = margin * 2 + sheet_w * 4 + gap * 3
 
     full_box = (0.0, 0.0, 210.0, 297.0)
     orig_crop = _crop_rgb(aligned_rgb, full_box, aligned_s, 8.0)
     full_orig = cv2.resize(orig_crop, (sheet_w, sheet_h), interpolation=cv2.INTER_AREA)
     full_v1 = cv2.resize(
-        blank_with_pen(blank_rgb, blank_s, full_box, 8.0, st_v1, width_mm=0.21),
+        blank_with_pen(blank_rgb, blank_s, full_box, 8.0, st_v1, width_mm=0.225),
         (sheet_w, sheet_h),
         interpolation=cv2.INTER_AREA,
     )
     full_v2 = cv2.resize(
-        blank_with_pen(blank_rgb, blank_s, full_box, 8.0, st_v2, width_mm=0.21),
+        blank_with_pen(blank_rgb, blank_s, full_box, 8.0, st_v2, width_mm=0.225),
         (sheet_w, sheet_h),
         interpolation=cv2.INTER_AREA,
     )
 
-    # Three detail rows at 3x zoom across all three columns
+    full_scan = cv2.resize(
+        blank_with_pen(blank_rgb, blank_s, full_box, 8.0, st_scan, width_mm=0.225),
+        (sheet_w, sheet_h),
+        interpolation=cv2.INTER_AREA,
+    )
+
+    # Detail rows use the same document scale in all four columns
     zoom_boxes = pipeline_zoom_boxes(pg_v2)
     z_px = 14.0
-    col_w = (w - 2 * margin - 2 * gap) // 3
+    col_w = (w - 2 * margin - 3 * gap) // 4
     rows: list[tuple[str, list[np.ndarray]]] = []
     for caption, box in zoom_boxes:
         zo = _crop_rgb(aligned_rgb, box, aligned_s, z_px)
-        z1 = blank_with_pen(blank_rgb, blank_s, box, z_px, st_v1, width_mm=0.21)
-        z2 = blank_with_pen(blank_rgb, blank_s, box, z_px, st_v2, width_mm=0.21)
+        z1 = blank_with_pen(blank_rgb, blank_s, box, z_px, st_v1, width_mm=0.225)
+        z2 = blank_with_pen(blank_rgb, blank_s, box, z_px, st_v2, width_mm=0.225)
+        zs = blank_with_pen(blank_rgb, blank_s, box, z_px, st_scan, width_mm=0.225)
         resized = [
             cv2.resize(im, (col_w, round(im.shape[0] * col_w / im.shape[1])), interpolation=cv2.INTER_AREA)
-            for im in (zo, z1, z2)
+            for im in (zo, z1, z2, zs)
         ]
         rows.append((caption, resized))
 
@@ -449,23 +488,26 @@ def audit_vs_original(
     labels = Labels(w, total_h)
     labels.text(
         (margin, 12),
-        "Этап 4.5 — Оригинал ученика vs процедурный v1 (Stage 3) vs StrokePack v2 (Bellota + AR(1))",
+        "Этап 4.6 — предварительное сравнение оригинала, v1, propis и scan_student",
         25,
     )
     labels.text(
         (margin, 44),
         "Один и тот же Stage 4 конвейер (28 блоков, 164 слова, Gravity +0,15 мм) — "
-        "шариковая 0,27 мм #1D3C96 α=0,92",
+        "общее перо 0,225 мм #28429C α=0,88",
         15,
         (70, 70, 78),
     )
     headers = [
         ("ОРИГИНАЛ (filled.pdf, скан)", (130, 60, 40)),
         ("STAGE 3 v1 — процедурные Безье", (90, 90, 100)),
-        ("STAGE 4.5 v2 — Bellota + AR(1)", (30, 115, 60)),
+        ("v2 — propis", (30, 115, 60)),
+        ("v2 — scan_student", (30, 115, 60)),
     ]
     y = 78
-    for ci, ((cap, col), im) in enumerate(zip(headers, [full_orig, full_v1, full_v2], strict=True)):
+    for ci, ((cap, col), im) in enumerate(
+        zip(headers, [full_orig, full_v1, full_v2, full_scan], strict=True)
+    ):
         x = margin + ci * (sheet_w + gap)
         _paste(canvas, im, x, y)
         labels.text((x + 8, y + 8), cap, 16, col)
@@ -483,6 +525,7 @@ def audit_vs_original(
     return {
         "v1_warnings": count_warnings(pg_v1),
         "v2_warnings": count_warnings(pg_v2),
+        "scan_warnings": count_warnings(pg_scan),
         "v2_blocks": len(pg_v2["blocks"]),
         "v2_strokes": len(st_v2),
     }
@@ -509,11 +552,12 @@ def audit_full_page(
     p = reg.patch(
         p.id,
         ProfilePatchRequest(
-            base_pack_id="bellota_italic",
-            donor_pack_ids=["caveat", "bad_script"],
-            hybrid_mix=[0.24, 0.16],
+            base_pack_id="propis",
+            donor_pack_ids=["scan_student"],
+            hybrid_mix=[0.35],
             pen_preset="pdf_ballpoint",
-            ink_color="#2A469F",
+            ink_color="#28429C",
+            pen_width_mm=0.225,
             style=StyleParams(
                 x_height_mm=2.05,
                 slant_deg=14.0,
@@ -596,7 +640,7 @@ def audit_full_page(
     labels = Labels(w, h)
     labels.text(
         (margin, 14),
-        "Этап 4.5 — Полная страница КРН-2.1: 28 блоков в StrokePack v2 (гибрид 3 баз + AR(1) + Gravity)",
+        "Этап 4.6 — Предварительная страница КРН-2.1: propis + scan_student",
         27,
     )
     floats = [
@@ -621,7 +665,7 @@ def audit_full_page(
     )
     labels.text(
         (margin, 76),
-        "Шариковая 0,27 мм #1D3C96 (α=0,92) — привычки 16 букв — конверт слова 10% — "
+        "Шариковая 0,225 мм #28429C (α=0,88) — привычки 16 букв — конверт слова 10% — "
         "дуга запястья с опорой в точке касания",
         15,
         (85, 85, 95),
