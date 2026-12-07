@@ -130,6 +130,9 @@ def bake_all(
             # its crossbar. Keep the other scanned allographs, not a fake glyph.
             for ch, bad_id in (("б", "scan_student_v1"), ("4", "scan_student_v3")):
                 pack.glyphs[ch] = [a for a in pack.glyphs[ch] if a.id != bad_id]
+            # The first scanned capital Ф has both bowls; the other scanned
+            # variants have a visibly incomplete or diminished right bowl.
+            pack.glyphs["Ф"] = [a for a in pack.glyphs["Ф"] if a.id == "scan_student_v1"]
             from backend.app.services.handwriting.scan_stitch import stitch_scan_allograph
 
             for ch in "абвгдеёжзийклмнопрстуфхцчшщъыьэюя":

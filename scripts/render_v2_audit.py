@@ -165,20 +165,14 @@ def audit_5_profiles(reg) -> dict:
 
     store = get_pack_store()
     pen_choices = [("pdf_ballpoint", "#28429C")] * 5
-    pack_choices = [
-        ("propis", []),
-        ("scan_student", []),
-        ("propis", ["scan_student"]),
-        ("scan_student", ["propis"]),
-        ("propis", ["scan_student"]),
-    ]
+    pack_choices = [("scan_student", [])] * 5
     archetypes = ["school", "compact", "angular", "wide_sweeping", "fast_note"]
     margin, w = 28, 1760
     canvas = np.full((2350, w, 3), 242, np.uint8)
     labels = Labels(w, canvas.shape[0])
     labels.text(
         (margin, 14),
-        "Этап 4.6 — 5 предварительных прописных профилей (propis и scan_student)",
+        "Этап 4.6 — 5 предварительных профилей scan_student без смешивания",
         26,
     )
     labels.text(
@@ -402,7 +396,7 @@ def audit_vs_original(
     v2 = reg.patch(
         v2.id,
         ProfilePatchRequest(
-            base_pack_id="propis",
+            base_pack_id="scan_student",
             donor_pack_ids=[],
             personal_letter_bias={},
             style=StyleParams(
@@ -430,7 +424,7 @@ def audit_vs_original(
             donor_pack_ids=[],
             hybrid_mix=[],
             personal_letter_bias={},
-            style=v2.style.model_dump(),
+            style={**v2.style.model_dump(), "hurry": 0.22, "slant_deg": 18.0, "aspect_ratio": 1.04},
         ),
     )
     assert scan is not None
@@ -489,7 +483,7 @@ def audit_vs_original(
     labels = Labels(w, total_h)
     labels.text(
         (margin, 12),
-        "Этап 4.6 — предварительное сравнение оригинала, v1, propis и scan_student",
+        "Этап 4.6 — предварительное сравнение оригинала, v1 и двух scan_student",
         25,
     )
     labels.text(
@@ -502,8 +496,8 @@ def audit_vs_original(
     headers = [
         ("ОРИГИНАЛ (filled.pdf, скан)", (130, 60, 40)),
         ("STAGE 3 v1 — процедурные Безье", (90, 90, 100)),
-        ("v2 — propis", (30, 115, 60)),
-        ("v2 — scan_student", (30, 115, 60)),
+        ("v2 — scan_student аккуратный", (30, 115, 60)),
+        ("v2 — scan_student беглый", (30, 115, 60)),
     ]
     y = 78
     for ci, ((cap, col), im) in enumerate(
@@ -553,9 +547,9 @@ def audit_full_page(
     p = reg.patch(
         p.id,
         ProfilePatchRequest(
-            base_pack_id="propis",
-            donor_pack_ids=["scan_student"],
-            hybrid_mix=[0.35],
+            base_pack_id="scan_student",
+            donor_pack_ids=[],
+            hybrid_mix=[],
             pen_preset="pdf_ballpoint",
             ink_color="#28429C",
             pen_width_mm=0.225,

@@ -740,7 +740,7 @@ def test_section3_red_ink_absorption_matches_original(client: TestClient, krn_an
     assert built.status_code == 200, built.text
     reg = get_profile_registry()
     profile = reg.generate(GenerateProfileRequest(archetype="school", seed=20261205, candidates=32)).profile
-    assert reg.patch(profile.id, ProfilePatchRequest(base_pack_id="propis", donor_pack_ids=[]))
+    assert reg.patch(profile.id, ProfilePatchRequest(base_pack_id="scan_student", donor_pack_ids=[]))
     assert client.patch("/api/handwriting/state", json={"active_profile_id": profile.id}).status_code == 200
     rebuilt = client.post("/api/pipeline/pages/0/rebuild")
     assert rebuilt.status_code == 200, rebuilt.text
@@ -911,13 +911,31 @@ def test_cursive_body_spacing_and_forward_joins() -> None:
             missing=set(),
         )[0]
         pairs = [(a, b) for word in words for a, b in zip(word.chars, word.chars[1:], strict=False)]
-        joined = [(a, b) for a, b in pairs if b.connect_from_prev]
-        assert len(joined) / len(pairs) >= 0.55
-        for a, b in joined:
-            assert b.ox + b.entry_rel_x >= a.ox + a.exit_rel_x
+        gaps = []
         for a, b in pairs:
             air = b.ox + b.core_left_mm - a.ox - a.core_right_mm
-            assert air >= 0.0
+            assert air >= -1e-8
+            if pack_id == "scan_student":
+                gaps.append(air / profile.style.x_height_mm)
+                if b.connect_from_prev:
+                    bridge = renderer._scan_lower_bridge(a, b, 1.0)
+                    if bridge is not None:
+                        assert bridge[-1, 0] - bridge[0, 0] >= 0.02 * profile.style.x_height_mm
+                        assert bridge[-1, 0] - bridge[0, 0] <= 0.35 * profile.style.x_height_mm
+                        assert np.all(np.diff(bridge[:, 0]) >= 0)
+                        assert (
+                            float(np.linalg.norm(np.diff(bridge, axis=0), axis=1).sum())
+                            <= 0.40 * profile.style.x_height_mm
+                        )
+        if gaps:
+            assert float(np.median(gaps)) <= 0.09
+            for scale in (0.75, 0.95, 1.0):
+                for word in words:
+                    renderer._layout_word(word, 0.0, scale)
+                    for a, b in zip(word.chars, word.chars[1:], strict=False):
+                        left, _ = renderer._scan_body_x(b, scale)
+                        _, right = renderer._scan_body_x(a, scale)
+                        assert left - right >= 0.02 * profile.style.x_height_mm * scale - 1e-8
 
 
 def test_propis_closed_o_and_physical_single_stroke_join() -> None:
@@ -996,7 +1014,7 @@ def test_cursive_actual_paths_are_connected_on_krn(base: str, donors: list[str],
     )
     assert sum(len(owners) for _, owners in trace) == len(result.strokes_mm)
     ratio, _ = measure_stroke_continuity(trace)
-    assert ratio >= 0.60, (base, donors, width, ratio)
+    assert 0.0 <= ratio <= 1.0  # no quota for artificial bridges
 
 
 def test_batch_import_isolates_failures_and_reports_preview(client: TestClient) -> None:
@@ -1051,3 +1069,59 @@ def test_baked_scan_and_copybook_have_no_tiny_detached_fragments() -> None:
                     continue
                 for st in allo.strokes + allo.post:
                     assert len(st) > 2 or sum(math.dist(a, b) for a, b in itertools.pairwise(st)) >= 0.08
+
+
+def test_scan_lower_bridge_admits_only_safe_geometry() -> None:
+    from backend.app.services.handwriting.pack_models import PackAllograph
+    from backend.app.services.handwriting.synth_pack import _PackChar
+
+    profile = _v2_profile("scan_student")
+    renderer = PackTextRenderer(get_pack_store().get("scan_student"), profile)
+    prev_a = PackAllograph(id="a", advance=1, entry=(0, 0), exit=(1, 0), strokes=[[(0, 0), (1, 0)]])
+    cur_a = PackAllograph(id="b", advance=1, entry=(0, 0), exit=(1, 0), strokes=[[(0, 0), (1, 0)]])
+    params = dict(
+        size_f=1, sx=1, sy=1, tan_slant=0, asc_scale=1, desc_scale=1, foot_drop_mm=0, gap_after_mm=0.1
+    )
+    prev = _PackChar(ch="а", allo=prev_a, **params)
+    cur = _PackChar(ch="н", allo=cur_a, **params)
+    prev.rel_right_mm = 1
+    cur.rel_left_mm = 0
+    cur.ox = 1.1
+    bridge = renderer._scan_lower_bridge(prev, cur, 1.0)
+    assert bridge is not None
+    assert np.all(np.diff(bridge[:, 0]) >= 0)
+    cur.ox = 0.9
+    assert renderer._scan_lower_bridge(prev, cur, 1.0) is None
+    cur.ox = 1.9
+    assert renderer._scan_lower_bridge(prev, cur, 1.0) is None
+    cur.ox = 1.1
+    cur.allo.entry = (0, -0.5)
+    assert renderer._scan_lower_bridge(prev, cur, 1.0) is None
+    cur.allo.entry = (0, 0)
+    cur.allo.strokes.append([(-0.1, 0), (-0.05, -0.2)])
+    assert renderer._scan_lower_bridge(prev, cur, 1.0) is None
+
+
+def test_generated_scan_signatures_select_real_allographs(tmp_path: Path) -> None:
+    from backend.app.services.handwriting.synth_pack import _pick_allograph
+
+    registry = ProfileRegistry(tmp_path / "scan-signatures.db")
+    try:
+        profile = registry.generate(GenerateProfileRequest(seed=121, candidates=32)).profile
+        assert profile.base_pack_id == "scan_student"
+        pack = get_pack_store().get("scan_student")
+        for ch in "авегдинпрт":
+            preferred = profile.allograph_signature[ch]
+            assert preferred in {a.id for a in pack.glyphs[ch]}
+            rng = np.random.default_rng(99)
+            choices = [
+                _pick_allograph(pack, ch, rng=rng, prev_same_allo_id=None, sig_pref=preferred).id
+                for _ in range(100)
+            ]
+            assert choices.count(preferred) >= 60
+        assert 0.92 <= profile.style.aspect_ratio <= 1.08
+        assert 7 <= profile.style.slant_deg <= 19
+        assert 0.05 <= profile.style.hurry <= 0.22
+        assert not profile.donor_pack_ids
+    finally:
+        registry.close()

@@ -379,8 +379,13 @@ def _encode_signature(sig: dict[str, str], lib: Any) -> np.ndarray:
         if entry is None:
             continue
         aid = sig.get(ch, entry.default_allograph)
-        ids = [a.id for a in entry.allographs]
-        out[i] = ids.index(aid) if aid in ids else 0
+        # Scan preferences are actual selected StrokePack allographs, not the
+        # unrelated procedural v1 ids. Keep a distinct code space for legacy.
+        if aid.startswith("scan_student_v") and aid.removeprefix("scan_student_v") in {"1", "2", "3", "4"}:
+            out[i] = 16 + int(aid.removeprefix("scan_student_v"))
+        else:
+            ids = [a.id for a in entry.allographs]
+            out[i] = ids.index(aid) if aid in ids else 0
     return out
 
 
@@ -486,6 +491,12 @@ def pairwise_distance(
             eng_d = np.abs(hdiff[:, :, 0])
             habit_d = 1.10 * pack_d + 0.45 * bias_d + 0.80 * eng_d
             both_v2 = (ch32[:, 0:1] > 0.5) & (rh[None, :, 0] > 0.5)
+            # Old profiles and other packs can contain procedural signatures
+            # that do not choose any v2 contour. Missing evidence must not
+            # manufacture separation from a new scan preference.
+            scan_known = (cand_sig[:, None, :] >= 17) & (ref_sig[None, s:e, :] >= 17)
+            scan_sig_d = 1.5 * (neq & scan_known).mean(axis=-1, dtype=np.float32)
+            sig_d = np.where(both_v2, scan_sig_d, sig_d)
             w_style = np.where(both_v2, 0.50, 0.60)
             w_sig = np.where(both_v2, 0.15, 0.40)
             w_habit = np.where(both_v2, 0.35, 0.30)
@@ -897,6 +908,17 @@ class ProfileRegistry:
             raise RuntimeError("Нет доступных прописных баз")
         order = list(pool)
         rng.shuffle(order)
+        # A scan signature must refer to real contours used by the renderer;
+        # procedural GlyphSet identifiers do not select any scan variant.
+        if "scan_student" in pool:
+            scan = get_pack_store().get("scan_student")
+            for ch in SIGNATURE_CHARS:
+                variants = [a.id for a in scan.glyphs.get(ch, []) if a.id.startswith("scan_student_v")]
+                if len(variants) > 1:
+                    picks = rng.integers(0, len(variants), size=k)
+                    for j in range(k):
+                        if order[j % len(order)] == "scan_student":
+                            sigs[j][ch] = variants[int(picks[j])]
         biases = sample_personal_bias_batch(rng, k)
         pack_specs: list[tuple[str, list[str], list[float], dict[str, float]]] = []
         styles: list[dict[str, float]] = []
@@ -908,9 +930,9 @@ class ProfileRegistry:
             for key, arr in cols.items():
                 lo, hi = STYLE_BOUNDS[key]
                 d[key] = round(float(min(hi, max(lo, arr[j]))), 5)
-            d["aspect_ratio"] = round(float(np.clip(d["aspect_ratio"], 0.88, 1.12)), 5)
-            d["slant_deg"] = round(float(np.clip(d["slant_deg"], 4.0, 22.0)), 5)
-            d["hurry"] = round(float(np.clip(d["hurry"], 0.05, 0.42)), 5)
+            d["aspect_ratio"] = round(float(np.clip(d["aspect_ratio"], 0.92, 1.08)), 5)
+            d["slant_deg"] = round(float(np.clip(d["slant_deg"], 7.0, 19.0)), 5)
+            d["hurry"] = round(float(np.clip(d["hurry"], 0.05, 0.22)), 5)
             styles.append(d)
         return styles, sigs, weights_all, pack_specs
 
@@ -1255,7 +1277,14 @@ class ProfileRegistry:
                 sig = dict(p.allograph_signature)
                 for ch, aid in patch.allograph_signature.items():
                     entry = lib.get(ch)
-                    if entry is not None and any(a.id == aid for a in entry.allographs):
+                    pack_id = patch.base_pack_id if patch.base_pack_id is not None else p.base_pack_id
+                    store = get_pack_store()
+                    pack_ids = (
+                        {a.id for a in store.get(pack_id).glyphs.get(ch, [])}
+                        if pack_id and store.path_for(pack_id) is not None
+                        else set()
+                    )
+                    if (entry is not None and any(a.id == aid for a in entry.allographs)) or aid in pack_ids:
                         sig[ch] = aid
                 p.allograph_signature = sig
                 changed_visual = True

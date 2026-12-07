@@ -516,6 +516,31 @@ class PackTextRenderer:
                 return k
         return 0
 
+    def _scan_body_x(self, pc: _PackChar, sx_mul: float) -> tuple[float, float]:
+        """Body belt extents at the current scale, including slant and breathing."""
+        xs: list[float] = []
+        for st in pc.allo.strokes:
+            for a, b in itertools.pairwise(st):
+                dy = b[1] - a[1]
+                if abs(dy) < 1e-9:
+                    if -0.9 <= a[1] <= -0.1:
+                        xs.extend((self._pt_local(pc, a, sx_mul)[0], self._pt_local(pc, b, sx_mul)[0]))
+                else:
+                    lo, hi = sorted(((-0.9 - a[1]) / dy, (-0.1 - a[1]) / dy))
+                    lo, hi = max(0.0, lo), min(1.0, hi)
+                    if lo <= hi:
+                        for t in (lo, hi):
+                            pt = (a[0] + t * (b[0] - a[0]), a[1] + t * dy)
+                            xs.append(self._pt_local(pc, pt, sx_mul)[0])
+        if xs:
+            return min(xs), max(xs)
+        pts = [self._poly_local(pc, st, sx_mul) for st in pc.allo.strokes if len(st) >= 2]
+        return (
+            (min(float(p[:, 0].min()) for p in pts), max(float(p[:, 0].max()) for p in pts))
+            if pts
+            else (pc.ox, pc.ox)
+        )
+
     def _layout_word(self, wp: _WordPlan, x0: float, sx_mul: float) -> float:
         chars = wp.chars
         if not chars:
@@ -526,6 +551,15 @@ class PackTextRenderer:
         prev_right = first.ox + max(first.advance_rel_x, first.rel_right_mm) * sx_mul
         for i in range(1, len(chars)):
             prev, cur = chars[i - 1], chars[i]
+            if self.profile.base_pack_id == "scan_student" and prev.ch.islower() and cur.ch.islower():
+                # Layout body bounds first, independently of any desired join.
+                # Never spread glyphs to force anchors into a bridge.
+                body_gap = 0.04 * xh * sx_mul
+                _, prev_body_right = self._scan_body_x(prev, sx_mul)
+                cur_body_left, _ = self._scan_body_x(cur, sx_mul)
+                cur.ox += prev_body_right + body_gap - cur_body_left
+                prev_right = cur.ox + max(cur.advance_rel_x, cur.rel_right_mm) * sx_mul
+                continue
             if self.pack.info.pack_category == "cursive" and prev.ch.islower() and cur.ch.islower():
                 # Space by the body rather than a descender or a decorative
                 # entry/exit flourish. At small sizes reserve extra pen clearance.
@@ -612,6 +646,31 @@ class PackTextRenderer:
                 c2 = (p3[0] - h * 0.55, p3[1] + 0.10 * xh)
         seg = ((p0[0], p0[1]), c1, c2, (p3[0], p3[1]))
         return flatten_cubic(seg, tolerance_mm=0.08, max_seg_mm=0.45)
+
+    def _scan_lower_bridge(self, prev: _PackChar, cur: _PackChar, sx_mul: float) -> np.ndarray | None:
+        """Return a short monotone bottom bridge only when it stays outside both ink boxes."""
+        xh = self.style.x_height_mm
+        p0 = self._pt_local(prev, prev.allo.exit, sx_mul)
+        p3 = self._pt_local(cur, cur.allo.entry, sx_mul)
+        dx, dy = p3[0] - p0[0], p3[1] - p0[1]
+        if not (0.02 * xh <= dx <= 0.35 * xh and abs(dy) <= 0.25 * xh):
+            return None
+        if not (0 <= p0[1] <= 0.35 * xh and 0 <= p3[1] <= 0.35 * xh):
+            return None
+        # The whole bridge lies between full transformed x extents. This is
+        # conservative but proves it cannot cut through either glyph bbox.
+        prev_strokes = [self._poly_local(prev, st, sx_mul) for st in prev.allo.strokes if len(st) >= 2]
+        cur_strokes = [self._poly_local(cur, st, sx_mul) for st in cur.allo.strokes if len(st) >= 2]
+        if not prev_strokes or not cur_strokes:
+            return None
+        if p0[0] < max(float(st[:, 0].max()) for st in prev_strokes) - 1e-7:
+            return None
+        if p3[0] > min(float(st[:, 0].min()) for st in cur_strokes) + 1e-7:
+            return None
+        segment = (p0, (p0[0] + dx / 3, p0[1]), (p3[0] - dx / 3, p3[1]), p3)
+        points = np.asarray(flatten_cubic(segment, tolerance_mm=0.025, max_seg_mm=0.15))
+        length = float(np.linalg.norm(np.diff(points, axis=0), axis=1).sum())
+        return points if length <= 0.4 * xh else None
 
     # -- pass 2: emit word strokes ------------------------------------------
     def emit_word(
@@ -732,22 +791,37 @@ class PackTextRenderer:
                     )
                     fused = True
                 else:
-                    lig_arr = np.asarray(self._ligature_points(prev, pc, sx_mul, hurry), dtype=np.float64)
+                    if self.profile.base_pack_id == "scan_student":
+                        checked = self._scan_lower_bridge(prev, pc, sx_mul)
+                        if checked is None:
+                            close_open()
+                        lig_arr = checked
+                    else:
+                        lig_arr = np.asarray(self._ligature_points(prev, pc, sx_mul, hurry), dtype=np.float64)
                 # The previous glyph can consist of several separate strokes;
                 # its last emitted stroke need not end at the exit anchor. Never
                 # draw an implicit straight bridge across the glyph interior.
                 touches_exit = (
-                    open_chain is not None
+                    lig_arr is not None
+                    and open_chain is not None
                     and open_owner is prev
                     and float(np.linalg.norm(open_chain[-1] - lig_arr[0])) <= 0.07 * style.x_height_mm
                 )
-                if touches_exit:
+                if self.profile.base_pack_id == "scan_student" and touches_exit:
+                    first = self._poly_local(pc, pc.allo.strokes[0], sx_mul) if pc.allo.strokes else None
+                    touches_exit = (
+                        first is not None
+                        and float(np.linalg.norm(first[0] - lig_arr[-1])) < 1e-6
+                        and float(np.linalg.norm(open_chain[-1] - lig_arr[0])) < 1e-6
+                    )
+                if touches_exit and lig_arr is not None:
                     append_chain(lig_arr[1:])
                     open_owner = pc
                 else:
                     close_open()
-                    open_chain = lig_arr
-                    open_owner = pc
+                    if self.profile.base_pack_id != "scan_student":
+                        open_chain = lig_arr
+                        open_owner = pc
             else:
                 close_open()
 
