@@ -80,7 +80,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+export type PhotoFeatures = { slant_deg: number; x_height_px: number; aspect_ratio: number; spacing_ratio: number; warnings: string[] };
+export type PhotoMatch = { features: PhotoFeatures; status: string; warnings: string[]; candidates: { profile_id: string; name: string; base_pack_id: string; confidence_pct: number; status: string; explanation: string; preview_svg: string }[] };
+
 export const api = {
+  matchPhoto: (file: File) => { const body = new FormData(); body.append('file', file); return request<PhotoMatch>('/api/handwriting/match-photo', { method: 'POST', body }); },
+  clonePhoto: (file: File, name: string, base: string) => { const body = new FormData(); body.append('file', file); body.append('name', name); body.append('base_pack_id', base); return request<{ profile: HandwritingProfile; preview_svg: string; warnings: string[] }>('/api/handwriting/clone-from-photo', { method: 'POST', body }); },
+  selectPhotoReuse: (id: string) => request<{ explicit_reuse: boolean }>(`/api/handwriting/profiles/${encodeURIComponent(id)}/select-reuse`, { method: 'POST' }),
+
   health: () => request<HealthResponse>('/api/health'),
   systemInfo: () => request<SystemInfo>('/api/system/info'),
 

@@ -45,7 +45,7 @@ export function WorksheetStudio({ locked }: { locked: boolean }) {
   };
   const pdfUrl = `/api/handwriting/worksheet/pdf?${new URLSearchParams({ mode, title: name.trim() || 'Мой почерк' })}`;
   return (
-    <section className="mt-3 border-t border-hairline pt-3" data-testid="worksheet-studio">
+    <section id="worksheet-studio" className="mt-3 border-t border-hairline pt-3" data-testid="worksheet-studio">
       <h4 className="text-[13px] font-semibold text-primary">Создать с бланка A4</h4>
       <p className="mt-1 text-[11px] text-secondary">1 · Выберите бланк и заполните его синей или чёрной ручкой.</p>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">

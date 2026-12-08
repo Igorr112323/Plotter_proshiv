@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field, ValidationError
 
 from backend.app.core.config import content_disposition
@@ -371,3 +371,53 @@ async def restore_profiles(
     if session.active_profile_id and get_profile_registry().get(session.active_profile_id) is None:
         session.active_profile_id = None
     return result
+
+
+@router.post("/match-photo")
+async def match_photo(
+    file: Annotated[UploadFile, File()], top_k: Annotated[int, Form(ge=1, le=3)] = 3
+) -> dict:
+    from fastapi.concurrency import run_in_threadpool
+
+    from backend.app.handwriting.photo_matcher import extract_photo_style_features, match_saved_profiles
+
+    try:
+        data = await file.read(20 * 1024 * 1024 + 1)
+        features = await run_in_threadpool(extract_photo_style_features, data)
+        return await run_in_threadpool(match_saved_profiles, features, get_profile_registry(), top_k)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        await file.close()
+
+
+@router.post("/clone-from-photo")
+async def clone_photo(
+    file: Annotated[UploadFile, File()],
+    name: Annotated[str, Form(min_length=1, max_length=120)],
+    base_pack_id: Annotated[str, Form()] = "",
+) -> dict:
+    from fastapi.concurrency import run_in_threadpool
+
+    from backend.app.handwriting.photo_matcher import clone_style_from_photo, extract_photo_style_features
+
+    try:
+        data = await file.read(20 * 1024 * 1024 + 1)
+        features = await run_in_threadpool(extract_photo_style_features, data)
+        return await run_in_threadpool(
+            clone_style_from_photo, features, name, get_profile_registry(), base_pack_id or None
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        await file.close()
+
+
+@router.post("/profiles/{profile_id}/select-reuse")
+async def select_reuse(profile_id: str) -> dict:
+    reg = get_profile_registry()
+    profile = reg.commit(profile_id, CommitProfileRequest(action="explicit_reuse"))
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Почерк не найден")
+    activate_profile(profile_id, commit=False)
+    return {"profile": profile, "explicit_reuse": True}
