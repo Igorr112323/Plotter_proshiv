@@ -276,6 +276,7 @@ class GrblDriver:
         self._state_lock = threading.RLock()
         self._abort = threading.Event()
         self._hold_requested = threading.Event()
+        self._hold_confirmed = False
         self._paused = threading.Event()
         self._running = False
         self._desynced = False
@@ -319,6 +320,7 @@ class GrblDriver:
             self._pen_state = "unknown"
             self._abort.clear()
             self._hold_requested.clear()
+            self._hold_confirmed = False
             self._paused.clear()
             self._job = {"state": "idle", "total": 0, "acked": 0, "error": None}
 
@@ -484,9 +486,9 @@ class GrblDriver:
                 return [*self._exchange(line), "ok"]
         raise GrblError("Команда терминала не поддерживается безопасной проверкой границ; она не отправлена")
 
-    def _status_locked(self) -> dict[str, Any]:
+    def _status_locked(self, timeout: float | None = None) -> dict[str, Any]:
         self._write(b"?", job=self._running)
-        deadline = time.monotonic() + self.timeout
+        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
         while True:
             line = self._line(deadline)
             if self._handle(line) == "status":
@@ -513,6 +515,7 @@ class GrblDriver:
                 "no_limit_switches": self.no_limit_switches,
                 "pen_calibrated": self.calibrated,
                 "pen_state": self._pen_state,
+                "hold_confirmed": self._hold_confirmed,
                 "log": list(self._log),
                 "pen_z_bounds": {"min": self.pen.z_min, "max": self.pen.z_max},
                 "pen_commands": {"up": self.pen.command(True), "down": self.pen.command(False)}
@@ -959,11 +962,13 @@ class GrblDriver:
         raise GrblError("Истекло время ожидания завершения движения")
 
     def request_hold(self) -> None:
-        """Request feed hold immediately, block new commands, never assert it was reached."""
+        """Send feed hold and confirm an actual Hold report; do not resume or reset."""
+        deadline = time.monotonic() + 3.0
         with self._write_lock:
             if self.device is None:
                 raise GrblError("Плоттер не подключён")
             self._hold_requested.set()
+            self._hold_confirmed = False
             self._pen_state = "unknown"
             try:
                 if self.device.write(b"!") != 1:
@@ -974,6 +979,23 @@ class GrblDriver:
                 raise GrblError(f"Не удалось отправить запрос удержания: {exc}") from exc
             with self._state_lock:
                 self._log.append("> !")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not self._io.acquire(timeout=remaining):
+            raise GrblError("Удержание запрошено, но состояние Hold не подтверждено за 3 секунды")
+        try:
+            while time.monotonic() < deadline:
+                remaining = deadline - time.monotonic()
+                status = self._status_locked(timeout=remaining)
+                state = status["state"].lower()
+                if state.startswith("hold"):
+                    self._hold_confirmed = True
+                    return
+                if state.startswith(("alarm", "sleep", "door")):
+                    raise GrblError(f"Плоттер сообщает {status['state']}, а не Hold")
+                time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+            raise GrblError("Удержание запрошено, но состояние Hold не подтверждено за 3 секунды")
+        finally:
+            self._io.release()
 
     def pause(self) -> None:
         if not self._running or self._abort.is_set():

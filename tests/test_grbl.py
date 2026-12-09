@@ -30,6 +30,7 @@ class FakeSerial:
         self.hard_limits = 0
         self.report_mask = 1
         self.delay = False
+        self.held = False
         self.waiting: list[bytes] = []
         self.error_for = ""
         self.closed = False
@@ -46,10 +47,12 @@ class FakeSerial:
                 x, y = self.x, self.y
                 if field == "WPos" and self.wco is not None:
                     x, y = x - self.wco[0], y - self.wco[1]
-                self.emit(f"<Idle|{field}:{x:.3f},{y:.3f},0.000|FS:0,0|Pn:{self.pins}{wco}>\n".encode())
+                state = "Hold:0" if self.held else "Idle"
+                self.emit(f"<{state}|{field}:{x:.3f},{y:.3f},0.000|FS:0,0|Pn:{self.pins}{wco}>\n".encode())
             elif data == b"\x18":
                 self.waiting.clear()
             elif data in (b"!", b"~"):
+                self.held = data == b"!"
                 if data == b"~":
                     self.delay = False
                     for reply in self.waiting:
@@ -761,8 +764,9 @@ def test_emergency_hold_api_never_resets_or_resumes(
         response = client.post("/api/plotter/stop")
         assert response.status_code == 200
         assert response.json()["pen_state"] == "unknown"
-        assert fake.writes[before:] == [b"!"]
-        with pytest.raises(GrblError, match="остановка"):
+        assert fake.writes[before:] == [b"!", b"?"]
+        assert response.json()["hold_confirmed"] is True
+        with pytest.raises(GrblError, match=r"Hold|остановка"):
             driver.set_pen(True)
         assert b"~" not in fake.writes[before:] and b"\x18" not in fake.writes[before:]
     finally:
@@ -851,3 +855,25 @@ def test_failed_bl_zero_invalidates_draft(device: tuple[GrblDriver, FakeSerial])
     with pytest.raises(GrblError, match="ответ потерян"):
         wizard.capture(driver, "bl")
     assert wizard.state(driver)["draft"] is None
+
+
+def test_hold_is_not_confirmed_just_because_command_was_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    class NoHold(FakeSerial):
+        def write(self, data: bytes) -> int:
+            result = super().write(data)
+            if data == b"!":
+                self.held = False
+            return result
+
+    fake = NoHold()
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fake)
+    driver = GrblDriver(timeout=0.3)
+    driver.connect("COM9")
+    try:
+        with pytest.raises(GrblError, match="Hold не подтверждено"):
+            driver.request_hold()
+        assert not driver.snapshot()["hold_confirmed"]
+        assert fake.writes[0] == b"!" and b"?" in fake.writes
+        assert b"~" not in fake.writes and b"\x18" not in fake.writes
+    finally:
+        driver.disconnect()
