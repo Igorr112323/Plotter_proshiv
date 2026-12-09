@@ -38,7 +38,7 @@ class SheetWizard:
             return {"saved": saved.model_dump(mode="json") if saved else None, "draft": draft}
 
     def start(self, driver: GrblDriver, width: float, height: float) -> dict[str, Any]:
-        with self._lock:
+        with self._lock, driver._io:
             if not driver.connection_port or not driver.snapshot()["report_mm_verified"]:
                 raise GrblError("Подключите плоттер и проверьте, что координаты выдаются в миллиметрах")
             self._generation = driver.connection_generation
@@ -52,7 +52,7 @@ class SheetWizard:
             return self.state(driver)
 
     def capture(self, driver: GrblDriver, corner: str) -> dict[str, Any]:
-        with self._lock:
+        with self._lock, driver._io:
             if (
                 self._draft is None
                 or self._generation != driver.connection_generation
@@ -73,7 +73,7 @@ class SheetWizard:
             return self.state(driver)
 
     def finish(self, driver: GrblDriver) -> dict[str, Any]:
-        with self._lock:
+        with self._lock, driver._io:
             if (
                 self._draft is None
                 or self._generation != driver.connection_generation

@@ -43,10 +43,10 @@ PEN_CANDIDATES = ("G1 Z0 F8000", "G1 Z5 F8000")
 
 @dataclass(frozen=True)
 class PenConfig:
-    mode: str = "disabled"  # disabled, servo, z
+    mode: str = "disabled"  # disabled or calibrated custom Z
     up: float = 0
     down: float = 0
-    up_command: str = "m3"  # m3 or m5; m5 applies only to pen-up
+    up_command: str = "m3"  # legacy profile field, never used to produce a command
     z_min: float = -10
     z_max: float = 10
     custom_up: str = ""
@@ -243,20 +243,6 @@ def validate_job(lines: list[str], start: tuple[float, float], bounds: Bounds, p
                     raise GrblError(f"Нет координат в строке {index}")
                 x, y = values.get("X", x), values.get("Y", y)
                 bounds.check(x, y)
-        elif (
-            code == "M"
-            and command == 5
-            and set(values) == {"M"}
-            and pen.mode == "servo"
-            and pen.up_command == "m5"
-        ) or (
-            code == "M"
-            and command == 3
-            and set(values) == {"M", "S"}
-            and pen.mode == "servo"
-            and values["S"] in (pen.up, pen.down)
-        ):
-            pass
         else:
             raise GrblError(f"Неподдерживаемая команда в строке {index}: {line}")
         result.append(line)
