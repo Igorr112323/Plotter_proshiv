@@ -9,10 +9,12 @@ from pydantic import BaseModel, Field, FiniteFloat
 
 from backend.app.plotter.calibration import CalibrationWizard
 from backend.app.plotter.grbl import Bounds, GrblDriver, GrblError, PenConfig, list_serial_ports
+from backend.app.plotter.sheet_wizard import SheetWizard
 
 router = APIRouter(prefix="/plotter", tags=["plotter"])
 driver = GrblDriver()
 wizard = CalibrationWizard()
+sheet_wizard = SheetWizard()
 
 
 def _call(function: Any, *args: Any, **kwargs: Any) -> Any:
@@ -239,3 +241,46 @@ class TerminalRequest(BaseModel):
 @router.post("/terminal")
 def terminal(body: TerminalRequest) -> dict:
     return {"lines": _call(driver.terminal, body.command)}
+
+
+class SheetStart(BaseModel):
+    width: FiniteFloat = Field(default=210, gt=0, le=1000)
+    height: FiniteFloat = Field(default=297, gt=0, le=1000)
+
+
+class SheetCapture(BaseModel):
+    corner: Literal["br", "bl", "tl", "tr"]
+    pen_manually_raised: bool = False
+
+
+class SheetReset(BaseModel):
+    confirmed: bool = False
+
+
+@router.get("/sheet")
+def sheet_state() -> dict:
+    return sheet_wizard.state(driver)
+
+
+@router.post("/sheet/start")
+def sheet_start(body: SheetStart) -> dict:
+    return _call(sheet_wizard.start, driver, body.width, body.height)
+
+
+@router.post("/sheet/capture")
+def sheet_capture(body: SheetCapture) -> dict:
+    if not body.pen_manually_raised:
+        raise HTTPException(status_code=400, detail="Подтвердите, что перо поднято вручную")
+    return _call(sheet_wizard.capture, driver, body.corner)
+
+
+@router.post("/sheet/finish")
+def sheet_finish() -> dict:
+    return _call(sheet_wizard.finish, driver)
+
+
+@router.post("/sheet/reset")
+def sheet_reset(body: SheetReset) -> dict:
+    if not body.confirmed:
+        raise HTTPException(status_code=400, detail="Подтвердите сброс калибровки")
+    return _call(sheet_wizard.reset, driver)

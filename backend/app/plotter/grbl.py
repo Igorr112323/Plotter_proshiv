@@ -309,6 +309,8 @@ class GrblDriver:
     def __init__(self, *, timeout: float = 3.0) -> None:
         self.device: Any = None
         self.connection_key: str | None = None
+        self.connection_port: str | None = None
+        self.connection_generation = 0
         self.timeout = timeout
         self.bounds = Bounds()
         self.pen = PenConfig()
@@ -348,6 +350,8 @@ class GrblDriver:
             self.connection_key = (
                 f"{transport}:{port.strip()}:{channel if transport == 'bluetooth' else baud}"
             )
+            self.connection_port = port.strip()
+            self.connection_generation += 1
             self._rx.clear()
             self._wco = None
             self._status = None
@@ -367,6 +371,7 @@ class GrblDriver:
                 self.device.close()
                 self.device = None
             self.connection_key = None
+            self.connection_port = None
             self._wco = None
             self._status = None
             self._rx.clear()
@@ -644,6 +649,16 @@ class GrblDriver:
             # Applying old manual values must never silently bypass the wizard.
             if not self.calibrated:
                 self.pen = pen
+
+    def capture_machine_xy(self) -> tuple[float, float]:
+        """Read current Idle MPos only; no pen or axis movement is issued."""
+        with self._io:
+            self._check_ready()
+            self._require_report_mm()
+            status = self._status_locked()
+            if status["state"].lower() != "idle" or status["mpos"] is None:
+                raise GrblError("Для отметки угла нужны состояние Idle и машинные координаты")
+            return float(status["mpos"][0]), float(status["mpos"][1])
 
     def zero_here(self) -> None:
         with self._io:

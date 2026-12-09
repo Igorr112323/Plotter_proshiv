@@ -459,3 +459,69 @@ def test_terminal_presets_and_bounded_commands(device: tuple[GrblDriver, FakeSer
         with pytest.raises(GrblError):
             driver.terminal(unsafe)
     assert not any(item == b"$20=1\n" for item in fake.writes[len(before) :])
+
+
+def test_sheet_wizard_captures_only_idle_machine_positions_and_persists(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.app.api.routes import plotter
+    from backend.app.plotter.sheet_wizard import SheetWizard
+
+    fake = FakeSerial()
+    driver = GrblDriver(timeout=0.3)
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fake)
+    monkeypatch.setattr(plotter, "driver", driver)
+    monkeypatch.setattr(plotter, "sheet_wizard", SheetWizard())
+    try:
+        assert (
+            client.post(
+                "/api/plotter/connect", json={"port": "COM9", "pen_raised_confirmed": True}
+            ).status_code
+            == 200
+        )
+        assert fake.writes == []
+        assert client.post("/api/plotter/sheet/start", json={}).status_code == 409
+        assert client.get("/api/plotter/settings").status_code == 200
+        assert client.post("/api/plotter/sheet/start", json={}).status_code == 200
+        assert client.post("/api/plotter/sheet/capture", json={"corner": "br"}).status_code == 400
+        assert (
+            client.post(
+                "/api/plotter/sheet/capture", json={"corner": "tl", "pen_manually_raised": True}
+            ).status_code
+            == 409
+        )
+        for corner, x, y in (("br", 222, 6), ("bl", 12, 6), ("tl", 12, 303), ("tr", 180, 303)):
+            fake.x, fake.y = x, y
+            before = len(fake.writes)
+            response = client.post(
+                "/api/plotter/sheet/capture", json={"corner": corner, "pen_manually_raised": True}
+            )
+            assert response.status_code == 200
+            assert fake.writes[before:] == [b"?"]  # capturing never changes the machine
+        assert response.json()["draft"]["errors"]
+        assert client.post("/api/plotter/sheet/finish").status_code == 409
+        fake.x = 222
+        fixed = client.post("/api/plotter/sheet/capture", json={"corner": "tr", "pen_manually_raised": True})
+        assert fixed.json()["draft"]["errors"] == []
+        finished = client.post("/api/plotter/sheet/finish")
+        assert finished.status_code == 200
+        assert finished.json()["saved"]["port"] == "COM9"
+        assert client.get("/api/plotter/sheet").json()["saved"]["corners"]["tr"] == {"x": 222, "y": 303}
+        assert client.post("/api/plotter/sheet/reset", json={}).status_code == 400
+        assert client.post("/api/plotter/sheet/reset", json={"confirmed": True}).json()["saved"] is None
+    finally:
+        driver.disconnect()
+
+
+def test_sheet_draft_invalidated_by_reconnect(device: tuple[GrblDriver, FakeSerial]) -> None:
+    from backend.app.plotter.sheet_wizard import SheetWizard
+
+    driver, _ = device
+    driver.read_settings()
+    wizard = SheetWizard()
+    wizard.start(driver, 210, 297)
+    driver.disconnect()
+    driver.connect("COM9")
+    assert not wizard.state(driver)["draft"]["session_valid"]
+    with pytest.raises(GrblError, match="заново"):
+        wizard.capture(driver, "br")
