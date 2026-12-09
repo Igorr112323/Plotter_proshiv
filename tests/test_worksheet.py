@@ -145,3 +145,24 @@ def test_rare_substitutions_and_missing_letters(isolated_data_dir: Path) -> None
     assert "а:1" in report["missing_variants"]
     pack = get_pack_store().get(report["pack_id"])
     assert all(a.id.startswith("substituted_") for ch in "ЪЫЬЭ%" for a in pack.glyphs[ch])
+
+
+def test_enhance_reduces_components_low_resolution(isolated_data_dir: Path) -> None:
+    import cv2
+
+    files = []
+    for page in range(2):
+        _, photo = render_sample_page("full", page)
+        photo = cv2.resize(photo, (640, 876), interpolation=cv2.INTER_AREA)
+        photo = np.uint8(
+            np.clip(photo.astype(float) + np.random.default_rng(page).normal(0, 1.2, photo.shape), 0, 255)
+        )
+        files.append((image_bytes(photo), f"{page}.png"))
+    before = extract_worksheet_pack(files, "Без улучшения", "full", False)
+    after = extract_worksheet_pack(files, "Улучшение", "full", True)
+    assert after["cyrillic_coverage_pct"] == 100
+    assert after["extracted_chars"] == 87 and after["extracted_variants"] == 229
+    assert after["ink_components_after"] < before["ink_components_after"]
+    assert after["enhanced"] and not before["enhanced"]
+    assert after["pack_id"] != before["pack_id"]
+    assert "#28429C" in after["preview"]["svg"] and "0.225" in after["preview"]["svg"]

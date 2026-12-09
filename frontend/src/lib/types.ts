@@ -577,6 +577,11 @@ export interface WorksheetImportResult {
   missing_variants: string[];
   substituted: string[];
   estimated_dpi: number[];
+  enhanced: boolean;
+  ink_components_before: number;
+  ink_components_after: number;
+  micro_components_before: number;
+  micro_components_after: number;
   warnings: string[];
   rotated_pages: number;
   preview: RenderTextResponse;

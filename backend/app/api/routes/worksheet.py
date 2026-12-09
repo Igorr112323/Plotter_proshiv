@@ -34,6 +34,7 @@ async def import_worksheet(
     files: Annotated[list[UploadFile], File()],
     name: Annotated[str, Form(min_length=1, max_length=120)],
     mode: Annotated[Literal["compact", "full"], Form()] = "compact",
+    enhance: Annotated[bool, Form()] = True,
 ) -> dict:
     if not 1 <= len(files) <= 2:
         raise HTTPException(status_code=422, detail="Выберите одну или две фотографии или PDF-файла")
@@ -44,6 +45,6 @@ async def import_worksheet(
         finally:
             await file.close()
     try:
-        return await run_in_threadpool(extract_worksheet_pack, payload, name, mode)
+        return await run_in_threadpool(extract_worksheet_pack, payload, name, mode, enhance)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

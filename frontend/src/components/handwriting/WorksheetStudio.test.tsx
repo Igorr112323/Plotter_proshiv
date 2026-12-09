@@ -22,10 +22,21 @@ describe('Бланк A4', () => {
     const photo = new File(['image'], 'photo.jpg', { type: 'image/jpeg' });
     fireEvent.drop(screen.getByRole('button', { name: 'Выбрать фото или скан бланка' }), { dataTransfer: { files: [photo] } });
     fireEvent.click(screen.getByRole('button', { name: /Создать почерк/ }));
-    await waitFor(() => expect(importWorksheet).toHaveBeenCalledWith([photo], 'Мой почерк', 'full'));
+    await waitFor(() => expect(importWorksheet).toHaveBeenCalledWith([photo], 'Мой почерк', 'full', true));
     expect(await screen.findByText(/87 знаков/)).toBeInTheDocument();
     expect(screen.getByText('Проверьте буквы')).toBeInTheDocument();
     expect(loadPacks).toHaveBeenCalledWith(true);
+  });
+  it('позволяет отключить улучшение', async () => {
+    importWorksheet.mockResolvedValue({ extracted_chars: 1, total_variants: 1, cyrillic_coverage_pct: 0, warnings: [], preview: { svg: '<svg></svg>' } });
+    render(<WorksheetStudio locked={false} />);
+    const option = screen.getByRole('checkbox', { name: /Улучшить качество/ });
+    expect(option).toBeChecked();
+    fireEvent.click(option);
+    const photo = new File(['image'], 'photo.jpg', { type: 'image/jpeg' });
+    fireEvent.drop(screen.getByRole('button', { name: 'Выбрать фото или скан бланка' }), { dataTransfer: { files: [photo] } });
+    fireEvent.click(screen.getByRole('button', { name: /Создать почерк/ }));
+    await waitFor(() => expect(importWorksheet).toHaveBeenCalledWith([photo], 'Мой почерк', 'compact', false));
   });
   it('rejects unsupported files', () => {
     render(<WorksheetStudio locked={false} />);

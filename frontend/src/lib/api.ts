@@ -235,11 +235,12 @@ export const api = {
     request<Record<string, number>>(
       `/api/handwriting/packs/sample-bias${seed !== undefined ? `?seed=${seed}` : ''}`,
     ),
-  importHandwritingWorksheet: (files: File[], name: string, mode: 'compact' | 'full') => {
+  importHandwritingWorksheet: (files: File[], name: string, mode: 'compact' | 'full', enhance = true) => {
     const form = new FormData();
     files.forEach((file) => form.append('files', file));
     form.append('name', name);
     form.append('mode', mode);
+    form.append('enhance', String(enhance));
     return request<WorksheetImportResult>('/api/handwriting/worksheet/import', { method: 'POST', body: form });
   },
   importHandwritingPackBatch: (files: File[], markCursive = false) => {

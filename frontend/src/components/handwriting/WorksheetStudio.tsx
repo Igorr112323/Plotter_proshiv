@@ -5,6 +5,7 @@ import type { WorksheetImportResult } from '../../lib/types';
 import { useHandwritingStore } from '../../store/useHandwritingStore';
 
 export function WorksheetStudio({ locked }: { locked: boolean }) {
+  const [enhance, setEnhance] = useState(true);
   const [mode, setMode] = useState<'compact' | 'full'>('compact');
   const [name, setName] = useState('Мой почерк');
   const [files, setFiles] = useState<File[]>([]);
@@ -34,7 +35,7 @@ export function WorksheetStudio({ locked }: { locked: boolean }) {
     setError('');
     setResult(null);
     try {
-      const next = await api.importHandwritingWorksheet(files, name.trim(), mode);
+      const next = await api.importHandwritingWorksheet(files, name.trim(), mode, enhance);
       setResult(next);
       await loadPacks(true);
     } catch (err) {
@@ -66,6 +67,7 @@ export function WorksheetStudio({ locked }: { locked: boolean }) {
         <FileUp size={16} /> {files.length ? files.map((file) => file.name).join(', ') : 'Перетащите JPG, PNG или PDF либо нажмите'}
         <input ref={input} type="file" accept=".jpg,.jpeg,.png,.pdf" multiple className="hidden" onChange={(e) => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
       </div>
+      <label className="mt-2 flex items-center gap-2 text-xs text-secondary"><input type="checkbox" checked={enhance} disabled={busy} onChange={(e) => setEnhance(e.target.checked)} /> Улучшить качество снимков низкого разрешения</label>
       <button type="button" disabled={locked || busy || !files.length} onClick={() => void submit()} className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs text-white disabled:opacity-50">
         {busy && <Loader2 size={13} className="animate-spin" />} {busy ? 'Оцифровка клеток…' : '3 · Создать почерк'}
       </button>

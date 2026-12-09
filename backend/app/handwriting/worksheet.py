@@ -158,12 +158,13 @@ def _decode_images(files: list[tuple[bytes, str]]) -> list[np.ndarray]:
     return pages
 
 
-def _rectify(image: np.ndarray) -> tuple[np.ndarray, bool]:
+def _rectify(image: np.ndarray, enhance: bool = False) -> tuple[np.ndarray, bool]:
     h, w = image.shape[:2]
     if min(h, w) < 300:
         raise ValueError("Фото слишком маленькое. Снимите весь бланк и четыре угловых маркера.")
     if w / 210 * 25.4 < 150:
-        image = cv2.resize(image, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        factor = 4 if enhance else 2
+        image = cv2.resize(image, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
         h, w = image.shape[:2]
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     mask = cv2.threshold(gray, 105, 255, cv2.THRESH_BINARY_INV)[1]
@@ -187,7 +188,13 @@ def _rectify(image: np.ndarray) -> tuple[np.ndarray, bool]:
         raise ValueError("Не найдены четыре угловых маркера. Проверьте освещение и края листа.")
     dst = np.float32([[x * _SX, y * _SY] for x, y in _MARKERS])
     matrix = cv2.getPerspectiveTransform(np.float32(ordered), dst)
-    result = cv2.warpPerspective(image, matrix, (_WIDTH, _HEIGHT), borderValue=(255, 255, 255))
+    result = cv2.warpPerspective(
+        image,
+        matrix,
+        (_WIDTH, _HEIGHT),
+        flags=cv2.INTER_LANCZOS4 if enhance else cv2.INTER_LINEAR,
+        borderValue=(255, 255, 255),
+    )
     result_gray = cv2.cvtColor(result, cv2.COLOR_BGR2GRAY)
     holes = []
     for x, y in _MARKERS:
@@ -214,7 +221,9 @@ def _page_index(image: np.ndarray) -> int:
     return int(marks[1])
 
 
-def extract_worksheet_pack(files: list[tuple[bytes, str]], pack_name: str, mode: WorksheetMode) -> dict:
+def extract_worksheet_pack(
+    files: list[tuple[bytes, str]], pack_name: str, mode: WorksheetMode, enhance: bool = True
+) -> dict:
     if mode not in ("compact", "full"):
         raise ValueError("Неизвестный режим бланка")
     if not files or len(files) > 2:
@@ -228,10 +237,12 @@ def extract_worksheet_pack(files: list[tuple[bytes, str]], pack_name: str, mode:
     missing_variants: list[str] = []
     edge_clipped: list[str] = []
     rotated = 0
+    components_before = components_after = 0
+    tiny_before = tiny_after = 0
     rectified: dict[int, np.ndarray] = {}
     low_resolution: dict[int, bool] = {}
     for image, dpi in zip(pages, source_dpis, strict=True):
-        image, was_rotated = _rectify(image)
+        image, was_rotated = _rectify(image, enhance=enhance and dpi < 150)
         rotated += int(was_rotated)
         number = _page_index(image)
         if number >= expected or number in rectified:
@@ -254,6 +265,26 @@ def extract_worksheet_pack(files: list[tuple[bytes, str]], pack_name: str, mode:
             blue = (local_chroma - chroma > 5) & (normalized < 220)
             threshold = 215 if low_resolution[page_index] else 165
             ink = ((normalized < threshold) | blue).astype(np.uint8) * 255
+            if low_resolution[page_index]:
+
+                def component_stats(mask: np.ndarray) -> tuple[int, int]:
+                    _, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+                    areas = stats[1:, cv2.CC_STAT_AREA]
+                    return int(np.count_nonzero(areas >= 3)), int(
+                        np.count_nonzero((areas >= 3) & (areas < 16))
+                    )
+
+                before_count, before_tiny = component_stats(ink)
+                components_before += before_count
+                tiny_before += before_tiny
+                if enhance:
+                    # One-pixel gaps only at 200 DPI (~0.127 mm); never dilate a stroke in isolation.
+                    ink = cv2.morphologyEx(
+                        ink, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+                    )
+                after_count, after_tiny = component_stats(ink)
+                components_after += after_count
+                tiny_after += after_tiny
             if np.count_nonzero(ink[:2]) + np.count_nonzero(ink[-2:]) > 2:
                 edge_clipped.append(f"{cell['char']}:{cell['variant']}")
             if int(np.count_nonzero(ink)) < 6:
@@ -303,7 +334,10 @@ def extract_worksheet_pack(files: list[tuple[bytes, str]], pack_name: str, mode:
     )
     remove_micro_fragments(pack)
     pack = _finalize_pack(pack)
-    stored = get_pack_store().put_user_pack(pack, source_bytes=b"".join(raw for raw, _ in files))
+    source_bytes = b"".join(raw for raw, _ in files)
+    if enhance and min(source_dpis) < 150:
+        source_bytes += b"\0worksheet-enhance-v1"
+    stored = get_pack_store().put_user_pack(pack, source_bytes=source_bytes)
     clear_hybrid_cache()
     from backend.app.services.handwriting.registry import get_profile_registry
 
@@ -339,6 +373,10 @@ def extract_worksheet_pack(files: list[tuple[bytes, str]], pack_name: str, mode:
             f"Фото низкого разрешения (~{min(source_dpis):.0f} DPI) — возможны рваные буквы; "
             "для лучшего результата переснимите в 300 DPI."
         )
+    if enhance and min(source_dpis) < 150:
+        warnings.append(
+            "Программное улучшение не восстанавливает отсутствующие детали; проверьте буквы и диакритику."
+        )
     if substituted:
         warnings.append("Из scan_student подставлены отсутствующие знаки: " + ", ".join(substituted))
     if missing_variants:
@@ -358,6 +396,11 @@ def extract_worksheet_pack(files: list[tuple[bytes, str]], pack_name: str, mode:
         "edge_clipped": edge_clipped,
         "substituted": substituted,
         "estimated_dpi": [round(dpi) for dpi in source_dpis],
+        "enhanced": enhance and min(source_dpis) < 150,
+        "ink_components_before": components_before,
+        "ink_components_after": components_after,
+        "micro_components_before": tiny_before,
+        "micro_components_after": tiny_after,
         "warnings": warnings,
         "rotated_pages": rotated,
         "preview": preview.model_dump(mode="json"),
