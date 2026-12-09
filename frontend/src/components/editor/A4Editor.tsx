@@ -103,7 +103,7 @@ export function A4Editor() {
       <label className="text-xs"><input type="checkbox" checked={grid} onChange={e => setGrid(e.target.checked)} /> Сетка 1 мм</label>
       <label className="text-xs"><input type="checkbox" checked={snap} onChange={e => setSnap(e.target.checked)} /> Прижать к линии</label>
     </div>
-    <p className="border-b border-hairline bg-surface px-3 py-1 text-[11px] text-secondary">Объекты холста сохраняются в проект. Экспорт холста отдельно от основного листа: без подложки и команд плоттера; обычный экспорт их не включает. Выбор профиля фиксируется как повтор по запросу.</p>
+    <p className="border-b border-hairline bg-surface px-3 py-1 text-[11px] text-secondary">Экспорт проекта PNG, PDF и команд пера доступен в основном меню. Старый SVG экспортирует только прежний лист; кнопки холста — без подложки. Выбор профиля фиксируется как повтор по запросу.</p>
     <div className="flex min-h-0 flex-1">
       <aside className="w-52 shrink-0 overflow-auto border-r border-hairline bg-surface p-3"><h3 className="text-sm font-semibold">Слои</h3><p className="mt-1 text-[11px] text-secondary">Перетащите слой для изменения порядка</p>
         {[...page.layers].reverse().map((l) => <div key={l.id} draggable onDragStart={e => e.dataTransfer.setData('text/plain',l.id)} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const source = e.dataTransfer.getData('text/plain'); change(d => reorderLayer(d, d.pages[0].id, source, d.pages[0].layers.findIndex(v => v.id === l.id))); }} className={`mt-2 flex items-center gap-1 rounded-lg border p-1 ${selected === l.id ? 'border-accent' : 'border-hairline'}`}>

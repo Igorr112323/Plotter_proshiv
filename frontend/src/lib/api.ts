@@ -138,6 +138,14 @@ export const api = {
     downloadBlob(blob, `${safeFilename(name, 'InkFlow-проект')}.inkflow`);
   },
 
+  async exportProjectPage(editor: EditorDocument, documentPage: number, format: 'png' | 'pdf' | 'commands'): Promise<void> {
+    const response = await fetch(`/api/exports/project/${format}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ editor, editor_page: 0, document_page: documentPage, include_guides: true }),
+    });
+    if (!response.ok) await parseError(response);
+    downloadBlob(await response.blob(), `inkflow-page-${documentPage + 1}.${format === 'commands' ? 'json' : format}`);
+  },
   async exportEditor(editor: EditorDocument, format: 'svg' | 'png' | 'pdf' | 'jsonl'): Promise<void> {
     const response = await fetch(`/api/exports/editor/${format}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

@@ -3,6 +3,8 @@ import { AlertTriangle, FileArchive, FileCode2, Loader2, ShieldAlert } from 'luc
 import { useAppStore } from '../../store/useAppStore';
 import { usePipelineStore } from '../../store/usePipelineStore';
 import { useHandwritingStore } from '../../store/useHandwritingStore';
+import { useEditorStore } from '../../store/useEditorStore';
+import { api } from '../../lib/api';
 
 export function ExportMenu() {
   const open = useAppStore((s) => s.exportMenuOpen);
@@ -25,6 +27,15 @@ export function ExportMenu() {
         .ensurePage(useAppStore.getState().activePage, { autoOcr: false });
     }
     await exportSvg(safeZone);
+  };
+  const handleProjectExport = async (format: 'png' | 'pdf' | 'commands') => {
+    try {
+      if (analysis && !demoEnabled) await usePipelineStore.getState().ensurePage(useAppStore.getState().activePage, { autoOcr: false });
+      await api.exportProjectPage(useEditorStore.getState().history.present, useAppStore.getState().activePage, format);
+      useAppStore.getState().pushToast('Экспорт завершён', 'success');
+    } catch (err) {
+      useAppStore.getState().pushToast(err instanceof Error ? err.message : 'Ошибка экспорта', 'error');
+    }
   };
   const ref = useRef<HTMLDivElement>(null);
 
@@ -78,6 +89,13 @@ export function ExportMenu() {
           <span className="block text-[11.5px] leading-snug text-secondary">Добавляет контур безопасной области</span>
         </span>
       </button>
+      {(['png', 'pdf', 'commands'] as const).map(format => (
+        <button key={format} type="button" disabled={exporting} onClick={() => void handleProjectExport(format)}
+          className="block w-full rounded-control px-2.5 py-2 text-left text-[13px] hover:bg-[var(--bg-hover)] disabled:opacity-50">
+          {format === 'png' ? 'Проект PNG · 300 dpi' : format === 'pdf' ? 'Проект PDF · вектор' : 'Команды пера · JSON'}
+          <span className="block text-[11px] text-secondary">{format === 'commands' ? 'Траектории без подложки; не драйвер' : 'Подложка, почерк и объекты холста'}</span>
+        </button>
+      ))}
       <div className="my-1 h-px bg-hairline" />
       <button
         type="button"
@@ -92,7 +110,7 @@ export function ExportMenu() {
         )}
         <span>
           <span className="block text-[13px] font-medium text-primary">Сохранить проект (.inkflow)</span>
-          <span className="block text-[11.5px] leading-snug text-secondary">Формат v2: manifest, гравитация, блоки OCR/правок и PDF</span>
+          <span className="block text-[11.5px] leading-snug text-secondary">Архив с документами и объектами холста</span>
         </span>
       </button>
       {pipelineWarnings > 0 && (

@@ -247,3 +247,155 @@ def test_explicit_v2_archive_migration_and_legacy_manifest_reader(client: TestCl
         manifest["future_field"] = {"ignored": True}
         assert ProjectManifest.model_validate(manifest).name == "Новый"
         assert "editor.json" in archive.namelist()
+
+
+def test_main_project_exports_background_and_commands_after_reopen(client: TestClient) -> None:
+    import fitz
+
+    with fitz.open() as document:
+        page = document.new_page(width=210 * 72 / 25.4, height=297 * 72 / 25.4)
+        page.draw_rect(fitz.Rect(5, 5, 55, 55), color=(1, 0, 0), fill=(1, 0, 0))
+        source = document.tobytes()
+    assert (
+        client.post(
+            "/api/documents/upload?role=blank", files={"file": ("blank.pdf", source, "application/pdf")}
+        ).status_code
+        == 201
+    )
+    profile = client.post("/api/handwriting/profiles/generate", json={"candidates": 64}).json()["profile"][
+        "id"
+    ]
+    doc = {
+        "pages": [
+            {
+                "id": "p",
+                "name": "A4",
+                "guides": [],
+                "layers": [
+                    {
+                        "id": "text",
+                        "name": "Текст",
+                        "type": "text",
+                        "visible": True,
+                        "locked": False,
+                        "x": 20,
+                        "baseline": 70,
+                        "width": 80,
+                        "text": "Пример",
+                        "profileId": profile,
+                        "xHeight": 1.9,
+                        "ascender": 1,
+                        "descender": 0.8,
+                    },
+                    {
+                        "id": "first",
+                        "name": "1",
+                        "type": "line",
+                        "visible": True,
+                        "locked": False,
+                        "points": [{"x": 20, "y": 30}, {"x": 60, "y": 30}],
+                        "arrow": False,
+                    },
+                    {
+                        "id": "second",
+                        "name": "2",
+                        "type": "line",
+                        "visible": True,
+                        "locked": False,
+                        "points": [{"x": 20, "y": 40}, {"x": 60, "y": 40}],
+                        "arrow": True,
+                    },
+                ],
+            }
+        ],
+        "activePageId": "p",
+    }
+    saved = client.post("/api/project/download-with-editor", json={"name": "Проект", "editor": doc})
+    assert saved.status_code == 200
+    opened = client.post(
+        "/api/project/open", files={"file": ("project.inkflow", saved.content, "application/zip")}
+    )
+    assert opened.status_code == 200
+    payload = {"editor": opened.json()["editor"], "document_page": 0}
+    pdf = client.post("/api/exports/project/pdf", json=payload)
+    assert pdf.status_code == 200, pdf.text
+    with fitz.open(stream=pdf.content, filetype="pdf") as document:
+        drawings = document[0].get_drawings()
+        assert any(d["fill"] and d["fill"][0] > 0.9 for d in drawings)
+        assert len(drawings) >= 4
+        ys = [d["rect"].y0 for d in drawings]
+        first = next(i for i, y in enumerate(ys) if abs(y - 30 * 72 / 25.4) < 1)
+        second = next(i for i, y in enumerate(ys) if abs(y - 40 * 72 / 25.4) < 1)
+        assert first < second
+        assert len(document[0].get_images()) == 0  # vector background and handwriting
+    png = client.post("/api/exports/project/png", json=payload)
+    assert png.status_code == 200
+    pix = fitz.Pixmap(png.content)
+    assert pix.xres == 300 and pix.yres == 300
+    red = pix.pixel(80, 80)
+    assert red[0] > 200 and red[1] < 30 and red[2] < 30
+    commands = client.post("/api/exports/project/commands", json=payload)
+    assert commands.status_code == 200
+    events = commands.json()["commands"]
+    layer_order = [e["layer_id"] for e in events if e["op"] == "pen_down"]
+    assert "text" in layer_order
+    assert layer_order.count("first") == 1 and layer_order.count("second") == 2
+    assert layer_order.index("text") < layer_order.index("first") < layer_order.index("second")
+    assert set(layer_order) == {"text", "first", "second"}  # background produces no commands
+    for i, event in enumerate(events):
+        if event["op"] == "pen_down":
+            assert i > 0 and events[i - 1]["op"] == "pen_up"
+    assert events[-1]["op"] == "pen_up"
+
+
+def test_original_v2_reader_opens_v2_and_v3(client: TestClient) -> None:
+    """Run the actual pre-v3 project router frozen from commit c4edf6d, not a mock schema."""
+    import importlib.util
+    import json
+    import sys
+    from pathlib import Path
+
+    from fastapi import FastAPI
+
+    path = Path(__file__).parent / "fixtures" / "project_reader_c4edf6d.py"
+    spec = importlib.util.spec_from_file_location("legacy_project_reader", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+        app = FastAPI()
+        app.include_router(module.router, prefix="/api")
+        legacy_client = TestClient(app)
+        old = client.get("/api/project/download").content
+        old_v2 = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(old)) as source, zipfile.ZipFile(old_v2, "w") as dest:
+            for item in source.infolist():
+                data = source.read(item.filename)
+                if item.filename == "manifest.json":
+                    manifest = json.loads(data)
+                    manifest["format_version"] = 2
+                    data = json.dumps(manifest).encode()
+                dest.writestr(item.filename, data)
+        doc = {"pages": [{"id": "p", "name": "1", "guides": [], "layers": []}], "activePageId": "p"}
+        doc["pages"][0]["layers"] = [
+            {
+                "id": "line",
+                "name": "Линия",
+                "type": "line",
+                "visible": True,
+                "locked": False,
+                "points": [{"x": 10, "y": 20}, {"x": 30, "y": 40}],
+                "arrow": False,
+            }
+        ]
+        v3 = client.post("/api/project/download-with-editor", json={"name": "Новый", "editor": doc}).content
+        for archive in (old_v2.getvalue(), v3):
+            response = legacy_client.post(
+                "/api/project/open", files={"file": ("project.inkflow", archive, "application/zip")}
+            )
+            assert response.status_code == 200, response.text
+            assert response.json()["manifest"]["format_version"] in (2, 3)
+            assert "editor" not in response.json()
+    finally:
+        sys.modules.pop(spec.name, None)

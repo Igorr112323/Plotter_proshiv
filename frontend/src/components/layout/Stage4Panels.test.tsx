@@ -8,6 +8,7 @@ import { ExportMenu } from './ExportMenu';
 import { SheetCanvas } from '../canvas/SheetCanvas';
 import { useAppStore } from '../../store/useAppStore';
 import { usePipelineStore } from '../../store/usePipelineStore';
+import { useEditorStore } from '../../store/useEditorStore';
 import { useHandwritingStore } from '../../store/useHandwritingStore';
 import { krnAnalysisFixture } from '../../test/fixtures/krnAnalysis';
 import { makeHwState } from '../../test/fixtures/handwritingFixtures';
@@ -21,6 +22,7 @@ import { DEFAULT_GRAVITY, type BlockPatchRequest } from '../../lib/types';
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     updateSettings: vi.fn().mockResolvedValue({}),
+    exportProjectPage: vi.fn().mockResolvedValue(undefined),
     getOcrSettings: vi.fn(),
     updateOcrSettings: vi.fn(),
     getOcrPresets: vi.fn(),
@@ -236,12 +238,20 @@ describe('Stage 4 UI panels', () => {
     expect(screen.getByTestId('ocr-test-result')).toHaveTextContent('Подключено');
   });
 
-  it('ExportMenu warns about pipeline overflow/collision blocks and documents .inkflow v2', () => {
+  it('ExportMenu warns about pipeline overflow/collision blocks and documents the archive', () => {
     render(<ExportMenu />);
     expect(screen.getByTestId('export-pipeline-warning')).toHaveTextContent(
       '1 блок. с предупреждением',
     );
-    expect(screen.getByText(/Формат v2/)).toBeInTheDocument();
+    expect(screen.getByText(/Архив с документами/)).toBeInTheDocument();
+  });
+it('exports the current editor and document page from the main menu', async () => {
+    useAppStore.setState({analysis: null, activePage: 2});
+    render(<ExportMenu />);
+    fireEvent.click(screen.getByRole('button', {name: /Проект PDF/}));
+    await waitFor(() => expect(apiMock.exportProjectPage).toHaveBeenCalledWith(useEditorStore.getState().history.present, 2, 'pdf'));
+    fireEvent.click(screen.getByRole('button', {name: /Команды пера/}));
+    await waitFor(() => expect(apiMock.exportProjectPage).toHaveBeenCalledWith(useEditorStore.getState().history.present, 2, 'commands'));
   });
 it('SheetCanvas renders pipeline strokes, clickable empty 8th slot and warning frames without demo strokes', async () => {
     const { container } = render(<SheetCanvas />);

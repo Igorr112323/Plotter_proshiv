@@ -487,24 +487,12 @@ def activate_profile(profile_id: str, *, commit: bool = True, pages_count: int =
         return p
 
 
-def build_active_handwriting_group(
-    page_index: int, *, commit_action: str | None = None
-) -> tuple[str, HandwritingProfile | None]:
-    """Render ``<g id="handwriting">`` for SVG/G-code export; optionally auto-commit active profile."""
+def get_active_handwriting_strokes(page_index: int) -> list[list[Point2]]:
+    """Collect existing page strokes for both graphic and trajectory exports."""
     with _session_lock:
         p = get_profile_registry().get(_session.active_profile_id) if _session.active_profile_id else None
         strokes: list[list[Point2]] = []
         pipeline_page = get_pipeline_store().get_page(page_index) if _session.use_pipeline else None
-        if p is None and pipeline_page is None:
-            return (
-                strokes_to_svg_group(
-                    [],
-                    ink_color=_session.ink_color,
-                    pen_width_mm=_session.pen_width_mm,
-                    opacity=_session.ink_opacity,
-                ),
-                None,
-            )
         if pipeline_page is not None:
             strokes.extend(pipeline_page.strokes_mm)
         elif p is not None and _session.demo_enabled:
@@ -527,6 +515,16 @@ def build_active_handwriting_group(
                 blk.profile_id = p.id
                 res = get_synthesizer().render(p, blk)
                 strokes.extend(res.strokes_mm)
+        return strokes
+
+
+def build_active_handwriting_group(
+    page_index: int, *, commit_action: str | None = None
+) -> tuple[str, HandwritingProfile | None]:
+    """Render ``<g id="handwriting">`` for SVG/G-code export; optionally auto-commit active profile."""
+    with _session_lock:
+        p = get_profile_registry().get(_session.active_profile_id) if _session.active_profile_id else None
+        strokes = get_active_handwriting_strokes(page_index)
         if p is not None and commit_action and p.status == "draft":
             committed = get_profile_registry().commit(
                 p.id,
