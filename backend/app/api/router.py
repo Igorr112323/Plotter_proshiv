@@ -11,6 +11,7 @@ from backend.app.api.routes import (
     health,
     ocr,
     pipeline,
+    plotter,
     project,
     settings,
     worksheet,
@@ -27,4 +28,5 @@ api_router.include_router(handwriting_packs.router)
 api_router.include_router(worksheet.router)
 api_router.include_router(ocr.router)
 api_router.include_router(pipeline.router)
+api_router.include_router(plotter.router)
 api_router.include_router(exports.router)

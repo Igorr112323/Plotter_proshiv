@@ -1,0 +1,167 @@
+"""Explicit, user-initiated GRBL operations. No discovery command is sent on connect."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field, FiniteFloat
+
+from backend.app.plotter.grbl import Bounds, GrblDriver, GrblError, PenConfig, list_serial_ports
+
+router = APIRouter(prefix="/plotter", tags=["plotter"])
+driver = GrblDriver()
+
+
+def _call(function: Any, *args: Any, **kwargs: Any) -> Any:
+    try:
+        return function(*args, **kwargs)
+    except GrblError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+class ConnectRequest(BaseModel):
+    port: str = Field(min_length=1, max_length=256)
+    baud: int = Field(default=115200, ge=1200, le=1000000)
+    transport: Literal["serial", "bluetooth"] = "serial"
+    channel: int = Field(default=1, ge=1, le=30)
+    pen_raised_confirmed: bool = False
+
+
+class ProfileRequest(BaseModel):
+    min_x: FiniteFloat = 0
+    min_y: FiniteFloat = 0
+    max_x: FiniteFloat = 210
+    max_y: FiniteFloat = 297
+    max_feed: FiniteFloat = 5000
+    pen_mode: Literal["disabled", "servo", "z"] = "disabled"
+    pen_up: FiniteFloat = 0
+    pen_down: FiniteFloat = 0
+    up_command: Literal["m3", "m5"] = "m3"
+    z_min: FiniteFloat = -10
+    z_max: FiniteFloat = 10
+    homing_enabled: bool = False
+
+
+class SettingRequest(BaseModel):
+    number: int
+    value: FiniteFloat
+
+
+class JogRequest(BaseModel):
+    x: FiniteFloat = 0
+    y: FiniteFloat = 0
+    feed: FiniteFloat = 500
+
+
+class PenRequest(BaseModel):
+    action: Literal["up", "down"]
+
+
+class RunRequest(BaseModel):
+    lines: list[str] = Field(min_length=1, max_length=100000)
+    confirmed: bool = False
+
+
+@router.get("/ports")
+def ports() -> list[dict[str, str]]:
+    return list_serial_ports()
+
+
+@router.post("/connect")
+def connect(body: ConnectRequest) -> dict[str, Any]:
+    if not body.pen_raised_confirmed:
+        raise HTTPException(status_code=400, detail="Убедитесь, что перо поднято, и подтвердите подключение")
+    _call(driver.connect, body.port, body.baud, transport=body.transport, channel=body.channel)
+    return driver.snapshot()
+
+
+@router.post("/disconnect")
+def disconnect() -> dict[str, Any]:
+    _call(driver.disconnect)
+    return driver.snapshot()
+
+
+@router.get("/status")
+def status() -> dict[str, Any]:
+    if not driver.snapshot()["connected"]:
+        return driver.snapshot()
+    return _call(driver.status)
+
+
+@router.post("/profile")
+def profile(body: ProfileRequest) -> dict[str, str]:
+    _call(
+        driver.configure,
+        Bounds(body.min_x, body.min_y, body.max_x, body.max_y, body.max_feed),
+        PenConfig(body.pen_mode, body.pen_up, body.pen_down, body.up_command, body.z_min, body.z_max),
+        body.homing_enabled,
+    )
+    return {"status": "ok"}
+
+
+@router.get("/settings")
+def read_settings() -> dict[int, float]:
+    return _call(driver.read_settings)
+
+
+@router.post("/settings")
+def write_setting(body: SettingRequest) -> dict[str, str]:
+    _call(driver.write_setting, body.number, body.value)
+    return {"status": "ok"}
+
+
+@router.post("/jog")
+def jog(body: JogRequest) -> dict[str, str]:
+    _call(driver.jog, body.x, body.y, body.feed)
+    return {"status": "ok"}
+
+
+@router.post("/pen")
+def pen(body: PenRequest) -> dict[str, str]:
+    _call(driver.set_pen, body.action == "up")
+    return {"status": "ok"}
+
+
+@router.post("/zero")
+def zero() -> dict[str, str]:
+    _call(driver.zero_here)
+    return {"status": "ok"}
+
+
+@router.post("/return")
+def return_to_zero() -> dict[str, str]:
+    _call(driver.return_to_zero)
+    return {"status": "ok"}
+
+
+@router.post("/home")
+def home() -> dict[str, str]:
+    _call(driver.home)
+    return {"status": "ok"}
+
+
+@router.post("/run")
+def run(body: RunRequest) -> dict[str, Any]:
+    if not body.confirmed:
+        raise HTTPException(status_code=400, detail="Подтвердите запуск задания")
+    _call(driver.start_stream, body.lines)
+    return driver.snapshot()
+
+
+@router.post("/pause")
+def pause() -> dict[str, Any]:
+    _call(driver.pause)
+    return driver.snapshot()
+
+
+@router.post("/resume")
+def resume() -> dict[str, Any]:
+    _call(driver.resume)
+    return driver.snapshot()
+
+
+@router.post("/stop")
+def stop() -> dict[str, Any]:
+    _call(driver.stop)
+    return driver.snapshot()
