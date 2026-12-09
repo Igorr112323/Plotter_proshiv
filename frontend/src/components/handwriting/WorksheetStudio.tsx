@@ -72,6 +72,8 @@ export function WorksheetStudio({ locked }: { locked: boolean }) {
       {error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
       {result && <div className="mt-3 text-xs text-secondary" aria-live="polite">
         <p className="font-medium text-primary">Готово: {result.extracted_chars} знаков · {result.total_variants} вариантов · кириллица {result.cyrillic_coverage_pct}%</p>
+        {result.substituted?.length > 0 && <p className="mt-1">Подставлены из scan_student: {result.substituted.join(', ')}</p>}
+        {result.missing_chars?.length > 0 && <p className="mt-1">Не найдены: {result.missing_chars.join(', ')}</p>}
         {result.warnings.map((warning) => <p key={warning} className="mt-1">{warning}</p>)}
         <div className="mt-2 overflow-hidden rounded-lg border border-hairline bg-white" dangerouslySetInnerHTML={{ __html: result.preview.svg }} />
       </div>}

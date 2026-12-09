@@ -111,3 +111,37 @@ def test_black_pen_under_gradient_is_extracted(isolated_data_dir: Path) -> None:
     result = extract_worksheet_pack([(image_bytes(image), "black.png")], "Чёрная ручка", "compact")
     assert result["cyrillic_coverage_pct"] >= 90
     assert "ё" not in result["missing_chars"]
+
+
+def test_low_resolution_full_worksheet(isolated_data_dir: Path) -> None:
+    import cv2
+
+    files = []
+    for page in range(2):
+        _, photo = render_sample_page("full", page)
+        photo = cv2.resize(photo, (640, 876), interpolation=cv2.INTER_AREA)
+        noise = np.random.default_rng(page).normal(0, 1.2, photo.shape)
+        photo = np.uint8(np.clip(photo.astype(float) + noise, 0, 255))
+        files.append((image_bytes(photo), f"{page}.png"))
+    report = extract_worksheet_pack(files, "Низкое разрешение", "full")
+    assert report["cyrillic_coverage_pct"] >= 95
+    assert any("низкого разрешения" in w and "300 DPI" in w for w in report["warnings"])
+    assert report["estimated_dpi"] == [77, 77]
+    assert report["rotated_pages"] == 2
+
+
+def test_rare_substitutions_and_missing_letters(isolated_data_dir: Path) -> None:
+    import cv2
+
+    omit = "ЪЫЬЭ%а"
+    files = []
+    for page in range(2):
+        _, photo = render_sample_page("full", page, omit=omit)
+        photo = cv2.resize(photo, (640, 876), interpolation=cv2.INTER_AREA)
+        files.append((image_bytes(photo), f"{page}.png"))
+    report = extract_worksheet_pack(files, "Пропуски", "full")
+    assert set(report["substituted"]) == set("ЪЫЬЭ%")
+    assert "а" in report["missing_chars"]
+    assert "а:1" in report["missing_variants"]
+    pack = get_pack_store().get(report["pack_id"])
+    assert all(a.id.startswith("substituted_") for ch in "ЪЫЬЭ%" for a in pack.glyphs[ch])

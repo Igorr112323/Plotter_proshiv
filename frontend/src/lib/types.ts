@@ -574,6 +574,9 @@ export interface WorksheetImportResult {
   total_variants: number;
   cyrillic_coverage_pct: number;
   missing_chars: string[];
+  missing_variants: string[];
+  substituted: string[];
+  estimated_dpi: number[];
   warnings: string[];
   rotated_pages: number;
   preview: RenderTextResponse;

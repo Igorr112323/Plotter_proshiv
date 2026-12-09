@@ -10,7 +10,7 @@ from backend.app.handwriting.worksheet import generate_worksheet_pdf, get_worksh
 from backend.app.services.handwriting.pack_store import get_pack_store
 
 
-def render_sample_page(mode: str = "compact", page: int = 0) -> tuple[np.ndarray, np.ndarray]:
+def render_sample_page(mode: str = "compact", page: int = 0, omit: str = "") -> tuple[np.ndarray, np.ndarray]:
     pdf = generate_worksheet_pdf("Мой почерк", mode)
     with fitz.open(stream=pdf, filetype="pdf") as doc:
         pix = doc[page].get_pixmap(matrix=fitz.Matrix(200 / 72, 200 / 72), colorspace=fitz.csRGB, alpha=False)
@@ -20,6 +20,8 @@ def render_sample_page(mode: str = "compact", page: int = 0) -> tuple[np.ndarray
     h, w = image.shape[:2]
     pack = get_pack_store().get("scan_student")
     for cell in get_worksheet_layout(mode, page):
+        if cell["char"] in omit:
+            continue
         allos = pack.glyphs.get(cell["char"])
         if not allos:
             continue

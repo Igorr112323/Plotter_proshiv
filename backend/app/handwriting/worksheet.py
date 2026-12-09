@@ -162,6 +162,9 @@ def _rectify(image: np.ndarray) -> tuple[np.ndarray, bool]:
     h, w = image.shape[:2]
     if min(h, w) < 300:
         raise ValueError("Фото слишком маленькое. Снимите весь бланк и четыре угловых маркера.")
+    if w / 210 * 25.4 < 150:
+        image = cv2.resize(image, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        h, w = image.shape[:2]
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     mask = cv2.threshold(gray, 105, 255, cv2.THRESH_BINARY_INV)[1]
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -217,19 +220,24 @@ def extract_worksheet_pack(files: list[tuple[bytes, str]], pack_name: str, mode:
     if not files or len(files) > 2:
         raise ValueError("Выберите одну или две фотографии или PDF-файла")
     pages = _decode_images(files)
+    source_dpis = [image.shape[1] * 25.4 / 210 for image in pages]
     expected = 1 if mode == "compact" else 2
     if len(pages) != expected:
         raise ValueError(f"Для этого режима нужно страниц: {expected}")
     glyphs: dict[str, list] = {}
+    missing_variants: list[str] = []
+    edge_clipped: list[str] = []
     rotated = 0
     rectified: dict[int, np.ndarray] = {}
-    for image in pages:
+    low_resolution: dict[int, bool] = {}
+    for image, dpi in zip(pages, source_dpis, strict=True):
         image, was_rotated = _rectify(image)
         rotated += int(was_rotated)
         number = _page_index(image)
         if number >= expected or number in rectified:
             raise ValueError("Страницы бланка повторяются или не соответствуют выбранному режиму.")
         rectified[number] = image
+        low_resolution[number] = dpi < 150
     for page_index, image in sorted(rectified.items()):
         for cell in get_worksheet_layout(mode, page_index):
             x0, y0, x1, y1 = cell["write_rect"]
@@ -238,13 +246,24 @@ def extract_worksheet_pack(files: list[tuple[bytes, str]], pack_name: str, mode:
             gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
             background = cv2.GaussianBlur(gray, (0, 0), 15)
             normalized = cv2.divide(gray, np.maximum(background, 1), scale=255)
-            ink = (normalized < 165).astype(np.uint8) * 255
+            # Blue ink is often faint on low-resolution scans. Compare Lab blue/yellow
+            # chroma to the local paper instead of treating pale blue rules as writing.
+            lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB)
+            chroma = lab[:, :, 2].astype(np.float32)
+            local_chroma = cv2.GaussianBlur(chroma, (0, 0), 15)
+            blue = (local_chroma - chroma > 5) & (normalized < 220)
+            threshold = 215 if low_resolution[page_index] else 165
+            ink = ((normalized < threshold) | blue).astype(np.uint8) * 255
+            if np.count_nonzero(ink[:2]) + np.count_nonzero(ink[-2:]) > 2:
+                edge_clipped.append(f"{cell['char']}:{cell['variant']}")
             if int(np.count_nonzero(ink)) < 6:
+                missing_variants.append(f"{cell['char']}:{cell['variant']}")
                 continue
             xh_px = (cell["baseline"] - cell["x_height"]) * _SY
             baseline_px = cell["baseline"] * _SY - y0p
             body, post, closed = _mask_to_normalized_strokes(ink, baseline_px, xh_px, DEFAULT_OPTIONS)
             if not body:
+                missing_variants.append(f"{cell['char']}:{cell['variant']}")
                 continue
             # Crop x is arbitrary whitespace; shift to a compact, natural left origin.
             x_min = min(float(st[:, 0].min()) for st in body)
@@ -258,6 +277,17 @@ def extract_worksheet_pack(files: list[tuple[bytes, str]], pack_name: str, mode:
             glyphs.setdefault(ch, []).append(a)
     if not glyphs:
         raise ValueError("В клетках не найдены чернила. Проверьте, что бланк заполнен и хорошо освещён.")
+    # Substitute only wholly absent rare symbols, never fabricate an individual
+    # variant or hide missing ordinary letters.
+    substituted: list[str] = []
+    donor = get_pack_store().get("scan_student")
+    for ch in "ЪЫЬЭ%":
+        if not glyphs.get(ch) and donor.glyphs.get(ch):
+            glyphs[ch] = [
+                a.model_copy(deep=True, update={"id": f"substituted_{ord(ch):04x}_{i}"})
+                for i, a in enumerate(donor.glyphs[ch])
+            ]
+            substituted.append(ch)
     pack = StrokePack(
         info=PackInfo(
             pack_id="worksheet",
@@ -304,14 +334,30 @@ def extract_worksheet_pack(files: list[tuple[bytes, str]], pack_name: str, mode:
     cyrillic = CYR_LOWER + CYR_UPPER
     covered = sum(bool(stored.glyphs.get(ch)) for ch in cyrillic)
     warnings = ["Проверьте читаемость извлечённых букв и разрешение фотографии."]
+    if min(source_dpis) < 150:
+        warnings.append(
+            f"Фото низкого разрешения (~{min(source_dpis):.0f} DPI) — возможны рваные буквы; "
+            "для лучшего результата переснимите в 300 DPI."
+        )
+    if substituted:
+        warnings.append("Из scan_student подставлены отсутствующие знаки: " + ", ".join(substituted))
+    if missing_variants:
+        warnings.append("Не извлечены варианты клеток: " + ", ".join(missing_variants))
+    if edge_clipped:
+        warnings.append("Чернила у края зоны письма, возможна обрезка: " + ", ".join(edge_clipped))
     if missing_lower:
         warnings.append("Не заполнены строчные буквы: " + ", ".join(missing_lower))
     return {
         "pack_id": stored.info.pack_id,
-        "extracted_chars": len(stored.glyphs),
+        "extracted_chars": len(stored.glyphs) - len(substituted),
+        "extracted_variants": sum(len(a) for ch, a in stored.glyphs.items() if ch not in substituted),
         "total_variants": sum(len(a) for a in stored.glyphs.values()),
         "cyrillic_coverage_pct": round(100 * covered / len(cyrillic), 1),
         "missing_chars": missing,
+        "missing_variants": missing_variants,
+        "edge_clipped": edge_clipped,
+        "substituted": substituted,
+        "estimated_dpi": [round(dpi) for dpi in source_dpis],
         "warnings": warnings,
         "rotated_pages": rotated,
         "preview": preview.model_dump(mode="json"),
