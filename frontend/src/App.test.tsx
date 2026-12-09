@@ -21,6 +21,8 @@ describe('App shell', () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.startsWith('/api/plotter/ports')) return jsonResponse([]);
+      if (url.startsWith('/api/plotter/snapshot')) return jsonResponse({ connected: false, desynced: false, status: null, job: {state: 'idle', total: 0, acked: 0, error: null} });
       if (url.startsWith('/api/health')) {
         return jsonResponse({
           status: 'ok',
@@ -58,10 +60,8 @@ describe('App shell', () => {
     expect(screen.getByTestId('dropcard-blank')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: /Плоттер/ }));
-    expect(screen.getByText('VirtualSimulatorDriver')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /GRBL \(USB\)/ }));
-    expect(screen.getByText('GrblSerialDriver')).toBeInTheDocument();
-    expect(screen.getByText('Готово к подключению драйвера плоттера')).toBeInTheDocument();
+    expect(screen.getByText('Плоттер · GRBL')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Подключить' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: /Редактор/ }));
     expect(screen.getByTestId('sheet-viewport')).toBeInTheDocument();

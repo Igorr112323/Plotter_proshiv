@@ -82,6 +82,12 @@ def disconnect() -> dict[str, Any]:
     return driver.snapshot()
 
 
+@router.get("/snapshot")
+def snapshot() -> dict[str, Any]:
+    """Read cached state without transmitting to the controller."""
+    return driver.snapshot()
+
+
 @router.get("/status")
 def status() -> dict[str, Any]:
     if not driver.snapshot()["connected"]:

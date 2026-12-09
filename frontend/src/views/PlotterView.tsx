@@ -1,273 +1,100 @@
-import { useMemo, useState } from 'react';
-import {
-  Activity,
-  Bluetooth,
-  CheckCircle2,
-  Cpu,
-  Loader2,
-  PlugZap,
-  Ruler,
-  Usb,
-} from 'lucide-react';
-import { useAppStore } from '../store/useAppStore';
-import { measureStrokeLengths } from '../lib/geometry';
-import { resolvePen } from '../lib/ink';
-import { formatMm } from '../lib/units';
-import { cn } from '../lib/utils';
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '../lib/api';
 
-type DriverId = 'simulator' | 'grbl' | 'bluetooth' | 'custom';
-
-const DRIVERS: Array<{
-  id: DriverId;
-  name: string;
-  className: string;
-  icon: typeof Cpu;
-  status: string;
-  detail: string;
-  hardware: boolean;
-}> = [
-  {
-    id: 'simulator',
-    name: 'Симулятор',
-    className: 'VirtualSimulatorDriver',
-    icon: Activity,
-    status: 'Работает автономно',
-    detail:
-      'Полностью виртуальный XY-стол A4: анимация Pen Up/Down, скорости 1×/5×/20×, расчёт времени, пауза и стоп. Плеер и оптимизатор маршрута подключаются на Этапе 7.',
-    hardware: false,
-  },
-  {
-    id: 'grbl',
-    name: 'GRBL (USB)',
-    className: 'GrblSerialDriver',
-    icon: Usb,
-    status: 'Готово к подключению драйвера плоттера',
-    detail:
-      'Каркас под стандартный GRBL 1.1 по COM-порту: разблокировка $X, Home $H, M3 S0 / M3 S40 для серво пера, построчное ожидание ok и возобновление с номера строки.',
-    hardware: true,
-  },
-  {
-    id: 'bluetooth',
-    name: 'Bluetooth',
-    className: 'BluetoothSerialDriver',
-    icon: Bluetooth,
-    status: 'Готово к подключению драйвера плоттера',
-    detail:
-      'Шаблон под Bluetooth SPP (виртуальный COM в Windows) и BLE GATT UART. Точные UUID характеристик уточнятся после получения плоттера.',
-    hardware: true,
-  },
-  {
-    id: 'custom',
-    name: 'Кастомный',
-    className: 'CustomProtocolDriver',
-    icon: PlugZap,
-    status: 'Готово к подключению драйвера плоттера',
-    detail:
-      'Адаптер под проприетарный китайский протокол: кадрирование пакетов, CRC, рукопожатие. Меняется один модуль — приложение не переписывается (docs/PLOTTER_INTEGRATION.md).',
-    hardware: true,
-  },
-];
+type Snapshot = {
+  connected: boolean;
+  desynced: boolean;
+  status: { state: string; mpos: Array<number | null> | null; wpos: Array<number | null> | null; feed: number | null; spindle: number | null; pins: string } | null;
+  job: { state: string; total: number; acked: number; error: string | null };
+};
+type Port = { port: string; description: string };
+type Profile = { min_x: number; min_y: number; max_x: number; max_y: number; max_feed: number; pen_mode: 'disabled' | 'servo' | 'z'; pen_up: number; pen_down: number; up_command: 'm3' | 'm5'; z_min: number; z_max: number; homing_enabled: boolean };
+const INITIAL: Profile = { min_x: 0, min_y: 0, max_x: 210, max_y: 297, max_feed: 5000, pen_mode: 'disabled', pen_up: 0, pen_down: 0, up_command: 'm3', z_min: -10, z_max: 10, homing_enabled: false };
+const button = 'rounded-lg border border-hairline bg-surface px-3 py-2 text-xs hover:bg-app disabled:opacity-40';
+const input = 'w-full rounded-lg border border-hairline bg-surface px-2 py-1.5 text-xs';
+const card = 'rounded-card border border-hairline bg-surface p-5 shadow-card';
+const coord = (value: number | null | undefined) => value == null ? '—' : value.toFixed(2);
 
 export function PlotterView() {
-  const [driverId, setDriverId] = useState<DriverId>('simulator');
-  const settings = useAppStore((s) => s.settings);
-  const strokes = useAppStore((s) => s.strokes);
-  const activePage = useAppStore((s) => s.activePage);
-  const blank = useAppStore((s) => s.blank);
-  const filled = useAppStore((s) => s.filled);
-  const lastPingMs = useAppStore((s) => s.lastPingMs);
-  const pingInFlight = useAppStore((s) => s.pingInFlight);
-  const backendStatus = useAppStore((s) => s.backendStatus);
-  const pingBackend = useAppStore((s) => s.pingBackend);
-  const pushToast = useAppStore((s) => s.pushToast);
-  const analysis = useAppStore((s) => s.analysis);
-  const showVectorCallouts = useAppStore((s) => s.showVectorCallouts);
-
-  const driver = DRIVERS.find((d) => d.id === driverId) ?? DRIVERS[0];
-  const analysisPage = analysis?.pages[activePage] ?? analysis?.pages[0];
-  const sourcePage = (blank ?? filled)?.pages[activePage];
-  const widthMm = sourcePage?.width_mm ?? analysisPage?.width_mm ?? settings.page.width_mm;
-  const heightMm = sourcePage?.height_mm ?? analysisPage?.height_mm ?? settings.page.height_mm;
-
-  const allStrokes = useMemo(() => {
-    const vectorCallouts =
-      showVectorCallouts && analysisPage
-        ? analysisPage.blocks
-            .filter((b) => b.kind === 'callout_drawing')
-            .flatMap((b) =>
-              b.strokes_mm.map((pts, i) => ({
-                id: `${b.id}-${i}`,
-                pageIndex: activePage,
-                kind: 'callout' as const,
-                points: pts,
-              })),
-            )
-        : [];
-    return [...vectorCallouts, ...strokes];
-  }, [analysisPage, activePage, showVectorCallouts, strokes]);
-
-  const lengths = useMemo(() => measureStrokeLengths(allStrokes, activePage), [allStrokes, activePage]);
-  const ink = resolvePen(settings.ink_preset);
-
-  return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-[1080px] px-8 py-8">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-[24px] font-semibold tracking-[-0.025em] text-primary">Плоттер</h1>
-            <p className="mt-1 text-[13px] text-secondary">
-              Модульный драйвер PlotterDriver ABC · все координаты внутри документа — в мм от левого верхнего угла
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-success/25 bg-success/10 px-3 py-1 text-[12px] font-medium text-success">
-            <CheckCircle2 size={13.5} strokeWidth={1.8} />
-            Плоттер не требуется для работы
-          </span>
+  const [ports, setPorts] = useState<Port[]>([]);
+  const [transport, setTransport] = useState<'serial' | 'bluetooth'>('serial');
+  const [port, setPort] = useState('');
+  const [baud, setBaud] = useState(115200);
+  const [channel, setChannel] = useState(1);
+  const [profile, setProfile] = useState<Profile>(INITIAL);
+  const [profileDirty, setProfileDirty] = useState(true);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [step, setStep] = useState(1);
+  const [feed, setFeed] = useState(500);
+  const [gcode, setGcode] = useState('');
+  const [settings, setSettings] = useState<Record<string, number> | null>(null);
+  const [settingNumber, setSettingNumber] = useState(20);
+  const [settingValue, setSettingValue] = useState(0);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const running = snapshot?.job.state === 'running' || snapshot?.job.state === 'paused';
+  const connected = snapshot?.connected ?? false;
+  const update = useCallback((p: Partial<Profile>) => { setProfile(v => ({ ...v, ...p })); setProfileDirty(true); }, []);
+  const refresh = useCallback(async () => { setSnapshot(await api.plotterStatus()); }, []);
+  const action = async (fn: () => Promise<unknown>, refreshAfter = false) => {
+    setBusy(true); setError('');
+    try { await fn(); if (refreshAfter) await refresh(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Ошибка плоттера'); }
+    finally { setBusy(false); }
+  };
+  const refreshPorts = () => action(async () => setPorts(await api.plotterPorts()));
+  useEffect(() => { void api.plotterPorts().then(setPorts).catch(() => undefined); void api.plotterSnapshot().then(setSnapshot).catch(() => undefined); }, []);
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => { void refresh().catch(e => setError(e instanceof Error ? e.message : 'Ошибка связи')); }, 700);
+    return () => window.clearInterval(timer);
+  }, [running, refresh]);
+  const profileSave = async () => { await api.plotterProfile(profile); setProfileDirty(false); };
+  const current = snapshot?.status;
+  const manualDisabled = !connected || !!running || busy || !!snapshot?.desynced || profileDirty;
+  const calibrationDisabled = !connected || !!running || busy || !!snapshot?.desynced;
+  const move = (x: number, y: number) => action(() => api.plotterJog({ x, y, feed }), true);
+  return <div className="h-full overflow-y-auto"><div className="mx-auto max-w-[1100px] space-y-5 px-8 py-8">
+    <div><h1 className="text-2xl font-semibold">Плоттер · GRBL</h1><p className="mt-1 text-xs text-secondary">Рабочие координаты в мм. Перед движением проверьте механические пределы и калибровку пера.</p></div>
+    {error && <div role="alert" className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning">{error}</div>}
+    <div className="grid gap-5 lg:grid-cols-2">
+      <section className={card}><h2 className="font-semibold">Подключение</h2>
+        <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+          <label>Транспорт<select className={input} value={transport} disabled={connected} onChange={e => setTransport(e.target.value as 'serial' | 'bluetooth')}><option value="serial">USB / COM / /dev/rfcomm</option><option value="bluetooth">Bluetooth RFCOMM · MAC</option></select></label>
+          <label>{transport === 'serial' ? 'Порт' : 'MAC-адрес'}<input className={input} list="plotter-ports" value={port} disabled={connected} onChange={e => setPort(e.target.value)} placeholder={transport === 'serial' ? 'COM9 или /dev/rfcomm0' : 'AA:BB:CC:DD:EE:FF'} /><datalist id="plotter-ports">{ports.map(p => <option key={p.port} value={p.port}>{p.description}</option>)}</datalist></label>
+          <label>Скорость<input className={input} type="number" value={baud} disabled={connected} onChange={e => setBaud(Number(e.target.value))}/></label>
+          {transport === 'bluetooth' && <label>Канал RFCOMM<input className={input} type="number" min="1" max="30" value={channel} onChange={e => setChannel(Number(e.target.value))}/></label>}
         </div>
-
-        <div className="mt-6 grid gap-5 lg:grid-cols-[1fr_340px]">
-          <div className="space-y-5">
-            {/* Driver picker */}
-            <section className="rounded-card border border-hairline bg-surface p-5 shadow-card">
-              <h2 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-secondary">Драйвер устройства</h2>
-              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {DRIVERS.map((d) => {
-                  const Icon = d.icon;
-                  const active = d.id === driverId;
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => setDriverId(d.id)}
-                      className={cn(
-                        'flex flex-col items-start gap-2 rounded-[12px] border p-3 text-left transition-all duration-150',
-                        active ? 'border-accent bg-accent-soft/60 ring-2 ring-accent/15' : 'border-hairline hover:bg-[var(--bg-hover)]',
-                      )}
-                    >
-                      <Icon size={18} strokeWidth={1.65} className={active ? 'text-accent' : 'text-secondary'} />
-                      <span className="text-[12.5px] font-medium text-primary">{d.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="mt-4 rounded-[12px] border border-hairline bg-app/50 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <code className="rounded-[6px] bg-surface px-2 py-0.5 text-[12px] font-medium text-primary">
-                    {driver.className}
-                  </code>
-                  <span
-                    className={cn(
-                      'inline-flex items-center gap-1.5 text-[11.5px] font-medium',
-                      driver.hardware ? 'text-warning' : 'text-success',
-                    )}
-                  >
-                    <span className={cn('h-1.5 w-1.5 rounded-full', driver.hardware ? 'bg-warning' : 'bg-success')} />
-                    {driver.status}
-                  </span>
-                </div>
-                <p className="mt-2.5 text-[12.5px] leading-relaxed text-secondary">{driver.detail}</p>
-              </div>
-            </section>
-
-            {/* Diagnostics */}
-            <section className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-hairline bg-surface p-5 shadow-card">
-              <div>
-                <h2 className="text-[13.5px] font-semibold text-primary">Диагностика локального ядра</h2>
-                <p className="mt-0.5 text-[12px] text-secondary">
-                  Проверка FastAPI/Uvicorn перед подключением COM/BT-адаптеров
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                {lastPingMs !== null && (
-                  <span className="tnum text-[12px] text-success">{lastPingMs} мс</span>
-                )}
-                <button
-                  type="button"
-                  disabled={pingInFlight}
-                  onClick={async () => {
-                    const ms = await pingBackend();
-                    if (ms !== null) pushToast(`Ядро отвечает за ${ms} мс`, 'success');
-                    else pushToast('Ядро не отвечает — запустите backend', 'error');
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-control bg-accent px-3.5 py-1.5 text-[12.5px] font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
-                >
-                  {pingInFlight ? (
-                    <Loader2 size={14} strokeWidth={1.8} className="animate-spin-slow" />
-                  ) : (
-                    <Activity size={14} strokeWidth={1.8} />
-                  )}
-                  {backendStatus === 'online' ? 'Проверить связь с ядром' : 'Подключиться к ядру'}
-                </button>
-              </div>
-            </section>
-          </div>
-
-          {/* Sheet & path summary */}
-          <aside className="rounded-card border border-hairline bg-surface p-5 shadow-card">
-            <div className="flex items-center justify-between">
-              <h2 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-secondary">Стол и задание</h2>
-              <span className="tnum text-[11.5px] text-secondary">Стр. {activePage + 1}</span>
-            </div>
-
-            <div className="mt-3 flex justify-center rounded-[12px] bg-canvas p-4">
-              <svg
-                viewBox={`0 0 ${widthMm} ${heightMm}`}
-                className="h-[250px] w-auto bg-white shadow-sheet"
-                aria-label="Превью стола плоттера"
-              >
-                <rect x={0} y={0} width={widthMm} height={settings.clip_top_mm} className="clip-hatch" />
-                <rect
-                  x={settings.margin_left_mm}
-                  y={settings.clip_top_mm}
-                  width={Math.max(0, widthMm - settings.margin_left_mm - settings.margin_right_mm)}
-                  height={Math.max(0, heightMm - settings.clip_top_mm - settings.margin_bottom_mm)}
-                  fill="none"
-                  stroke="#FF9500"
-                  strokeWidth={0.35}
-                  strokeDasharray="2 1.5"
-                />
-                <g fill="none" stroke={ink.color} strokeWidth={Math.max(0.25, ink.widthMm)} strokeLinecap="round" strokeLinejoin="round">
-                  {allStrokes
-                    .filter((s) => s.pageIndex === activePage)
-                    .map((s) => (
-                      <polyline
-                        key={s.id}
-                        points={s.points.map(([x, y]) => `${x},${y}`).join(' ')}
-                      />
-                    ))}
-                </g>
-              </svg>
-            </div>
-
-            <dl className="mt-4 space-y-2 text-[12px]">
-              <div className="flex items-center justify-between">
-                <dt className="flex items-center gap-1.5 text-secondary">
-                  <Ruler size={13} strokeWidth={1.7} /> Размер стола
-                </dt>
-                <dd className="tnum text-primary">
-                  {formatMm(widthMm, 1)} × {formatMm(heightMm, 1)} мм
-                </dd>
-              </div>
-              <div className="flex items-center justify-between">
-                <dt className="text-secondary">Отступ под клипсу</dt>
-                <dd className="tnum text-warning">{formatMm(settings.clip_top_mm, 1)} мм</dd>
-              </div>
-              <div className="flex items-center justify-between">
-                <dt className="text-secondary">Ход с опущенным пером</dt>
-                <dd className="tnum text-primary">{formatMm(lengths.penDownMm, 1)} мм</dd>
-              </div>
-              <div className="flex items-center justify-between">
-                <dt className="text-secondary">Холостые переезды Pen Up</dt>
-                <dd className="tnum text-primary">{formatMm(lengths.penUpMm, 1)} мм</dd>
-              </div>
-            </dl>
-            <p className="mt-4 border-t border-hairline pt-3 text-[11px] leading-snug text-tertiary">
-              Нарисуйте выносные линии на холсте (клавиша «A»), чтобы увидеть расчёт длины пути Pen Down / Pen Up.
-            </p>
-          </aside>
+        <div className="mt-3 flex flex-wrap gap-2"><button className={button} onClick={refreshPorts}>Обновить порты</button><button className={button} disabled={connected || busy || !port} onClick={() => { if (!window.confirm('Убедись, что перо поднято. При открытии USB устройство может перезапуститься. Подключиться?')) return; void action(async () => setSnapshot(await api.plotterConnect({ port, baud, transport, channel, pen_raised_confirmed: true }))); }}>Подключить</button><button className={button} disabled={!connected || busy} onClick={() => { if (running && !window.confirm('Остановить задание и отключить плоттер?')) return; void action(async () => setSnapshot(await api.plotterDisconnect())); }}>Отключить</button><button className={button} disabled={!connected || busy || !!snapshot?.desynced} onClick={() => void action(refresh)}>Обновить состояние</button></div>
+        <p className="mt-3 text-xs text-secondary">Подключение не отправляет GRBL-команды. После подключения запросите состояние вручную; если рабочие координаты неизвестны, установите ноль.</p>
+      </section>
+      <section className={card}><h2 className="font-semibold">Состояние</h2><p className="mt-3 text-sm">{connected ? current?.state ?? 'Подключено · состояние ещё не запрошено' : 'Не подключено'}</p>
+        <p className="mt-2 text-xs">Рабочие X {coord(current?.wpos?.[0])} · Y {coord(current?.wpos?.[1])} · Z {coord(current?.wpos?.[2])} мм</p>
+        <p className="mt-2 text-xs text-secondary">Машинные X {coord(current?.mpos?.[0])} · Y {coord(current?.mpos?.[1])} · Z {coord(current?.mpos?.[2])} мм · FS {coord(current?.feed)}, {coord(current?.spindle)} · Pn {current?.pins || '—'}</p>
+        {snapshot?.desynced && <p className="mt-2 text-xs text-warning">После остановки или ошибки переподключите устройство и проверьте ноль.</p>}
+        {snapshot?.job.error && <p className="mt-2 text-xs text-warning">{snapshot.job.error}</p>}
+      </section>
+      <section className={card}><h2 className="font-semibold">Рабочая область и перо</h2><p className="mt-1 text-xs text-secondary">Профиль действует только до закрытия приложения и не меняет настройки контроллера. После изменения примените профиль перед движением.</p>
+        <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+          {(['max_x','max_y','max_feed'] as const).map(k => <label key={k}>{k === 'max_x' ? 'Ширина, мм' : k === 'max_y' ? 'Высота, мм' : 'Макс. подача, мм/мин'}<input className={input} type="number" value={profile[k]} onChange={e => update({ [k]: Number(e.target.value) })} /></label>)}
+          <label>Механизм<select className={input} value={profile.pen_mode} onChange={e => update({ pen_mode: e.target.value as Profile['pen_mode'] })}><option value="disabled">Не настроен</option><option value="servo">Серво M3 / M5</option><option value="z">Ось Z</option></select></label>
+          <label>Поднято · S или Z<input className={input} type="number" step="0.1" value={profile.pen_up} onChange={e => update({ pen_up: Number(e.target.value) })}/></label><label>Опущено · S или Z<input className={input} type="number" step="0.1" value={profile.pen_down} onChange={e => update({ pen_down: Number(e.target.value) })}/></label>
+          {profile.pen_mode === 'servo' && <label>Подъём<select className={input} value={profile.up_command} onChange={e => update({ up_command: e.target.value as 'm3' | 'm5' })}><option value="m3">M3 S вверх</option><option value="m5">M5</option></select></label>}
+          {profile.pen_mode === 'z' && <><label>Мин. Z<input className={input} type="number" value={profile.z_min} onChange={e => update({ z_min: Number(e.target.value) })}/></label><label>Макс. Z<input className={input} type="number" value={profile.z_max} onChange={e => update({ z_max: Number(e.target.value) })}/></label></>}
         </div>
-      </div>
+        <label className="mt-3 block text-xs"><input type="checkbox" checked={profile.homing_enabled} onChange={e => update({ homing_enabled: e.target.checked })}/> Разрешить отдельную команду homing $H</label>
+        <div className="mt-3 flex flex-wrap gap-2"><button className={button} disabled={busy || running} onClick={() => void action(profileSave)}>Применить профиль</button><button className={button} disabled={calibrationDisabled} onClick={() => { if (window.confirm('Проверить подъём пера? Механизм придёт в движение.')) void action(async () => { await profileSave(); await api.plotterPen('up'); }, true); }}>Тест подъёма</button><button className={button} disabled={calibrationDisabled} onClick={() => { if (window.confirm('Проверить опускание пера? Механизм придёт в движение.')) void action(async () => { await profileSave(); await api.plotterPen('down'); }, true); }}>Тест опускания</button></div>
+      </section>
+      <section className={card}><h2 className="font-semibold">Ручное управление</h2><div className="mt-3 grid grid-cols-2 gap-3 text-xs"><label>Шаг, мм<input className={input} type="number" min="0.01" max="100" value={step} onChange={e => setStep(Number(e.target.value))}/></label><label>Подача, мм/мин<input className={input} type="number" min="1" value={feed} onChange={e => setFeed(Number(e.target.value))}/></label></div>
+        <div className="mt-3 flex flex-wrap gap-2"><button className={button} disabled={manualDisabled} onClick={() => move(0, -step)}>↑ Y−</button><button className={button} disabled={manualDisabled} onClick={() => move(-step, 0)}>← X−</button><button className={button} disabled={manualDisabled} onClick={() => move(step, 0)}>X+ →</button><button className={button} disabled={manualDisabled} onClick={() => move(0, step)}>Y+ ↓</button></div>
+        <div className="mt-3 flex flex-wrap gap-2"><button className={button} disabled={manualDisabled} onClick={() => void action(() => api.plotterPen('up'), true)}>Поднять перо</button><button className={button} disabled={manualDisabled} onClick={() => void action(() => api.plotterPen('down'), true)}>Опустить перо</button><button className={button} disabled={manualDisabled} onClick={() => void action(() => api.plotterZero(), true)}>Установить ноль здесь</button><button className={button} disabled={manualDisabled} onClick={() => { if (window.confirm('Вернуться к рабочему нулю? Убедитесь, что перо поднято.')) void action(() => api.plotterReturn(), true); }}>Вернуться в ноль</button><button className={button} disabled={manualDisabled || !profile.homing_enabled} onClick={() => { if (window.confirm('Запустить homing $H? Механизм придёт в движение.')) void action(() => api.plotterHome(), true); }}>Homing $H</button></div>
+      </section>
+      <section className={card}><h2 className="font-semibold">Задание G-code</h2><p className="mt-1 text-xs text-secondary">Только G21, G90, G0/G1 XY и настроенные команды пера; дуги, относительные координаты и настройки запрещены. Перед возвратом в ноль драйвер поднимает перо.</p>
+        <textarea aria-label="G-code" className={`${input} mt-3 font-mono`} rows={8} value={gcode} onChange={e => setGcode(e.target.value)} placeholder={'G0 X10 Y10\nM3 S40\nG1 X30 Y30 F500\nM3 S10'}/>
+        <div className="mt-3 flex flex-wrap gap-2"><button className={button} disabled={manualDisabled || !gcode.trim()} onClick={() => { if (window.confirm('Запустить задание? Проверьте область, ноль и поднятие пера.')) void action(async () => { await profileSave(); setSnapshot(await api.plotterRun(gcode.split(/\r?\n/))); }); }}>Запустить</button><button className={button} disabled={!running || snapshot?.job.state === 'paused'} onClick={() => void action(async () => setSnapshot(await api.plotterPause()))}>Пауза</button><button className={button} disabled={snapshot?.job.state !== 'paused'} onClick={() => void action(async () => setSnapshot(await api.plotterResume()))}>Продолжить</button><button className={button} disabled={!connected} onClick={() => void action(async () => setSnapshot(await api.plotterStop()))}>Стоп · сброс</button></div>
+        <p className="mt-3 text-xs">{snapshot?.job.state ?? 'idle'} · принято {snapshot?.job.acked ?? 0} / {snapshot?.job.total ?? 0} строк (подтверждение буфера, не завершения движения)</p><progress className="mt-1 w-full" max={Math.max(1, snapshot?.job.total ?? 0)} value={snapshot?.job.acked ?? 0}/>
+      </section>
+      <section className={card}><h2 className="font-semibold">Настройки GRBL</h2><p className="mt-1 text-xs text-secondary">Чтение и запись только по кнопке. Не меняйте параметры без понимания действия.</p><div className="mt-3 flex flex-wrap gap-2"><button className={button} disabled={manualDisabled} onClick={() => void action(async () => setSettings(await api.plotterSettings()))}>Прочитать $$</button></div>{settings && <pre className="mt-3 max-h-32 overflow-auto text-xs">{Object.entries(settings).map(([k,v]) => `$${k}=${v}`).join('\n')}</pre>}<div className="mt-3 grid grid-cols-2 gap-2 text-xs"><label>Номер $<input className={input} type="number" value={settingNumber} onChange={e => setSettingNumber(Number(e.target.value))}/></label><label>Значение<input className={input} type="number" value={settingValue} onChange={e => setSettingValue(Number(e.target.value))}/></label></div><button className={`${button} mt-3`} disabled={manualDisabled} onClick={() => { if (window.confirm(`Изменить $${settingNumber} на ${settingValue}?`)) void action(() => api.plotterWriteSetting(settingNumber, settingValue)); }}>Записать настройку</button></section>
     </div>
-  );
+  </div></div>;
 }

@@ -35,7 +35,7 @@ async def health() -> HealthResponse:
             "pdf_engine": "PyMuPDF",
             "opencv": True,
             "virtual_simulator": True,
-            "hardware_plotter": "driver_stub_ready",
+            "hardware_plotter": "grbl_available",
             "ui_language": "ru",
             "units": "mm",
         },

@@ -81,6 +81,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+export type PlotterSnapshot = {
+  connected: boolean; desynced: boolean;
+  status: { state: string; mpos: Array<number | null> | null; wpos: Array<number | null> | null; feed: number | null; spindle: number | null; pins: string } | null;
+  job: { state: string; total: number; acked: number; error: string | null };
+};
+
 export type PhotoFeatures = { slant_deg: number; x_height_px: number; aspect_ratio: number; spacing_ratio: number; warnings: string[] };
 export type PhotoMatch = { features: PhotoFeatures; status: string; warnings: string[]; candidates: { profile_id: string; name: string; base_pack_id: string; confidence_pct: number; status: string; explanation: string; preview_svg: string }[] };
 
@@ -88,6 +94,24 @@ export const api = {
   matchPhoto: (file: File) => { const body = new FormData(); body.append('file', file); return request<PhotoMatch>('/api/handwriting/match-photo', { method: 'POST', body }); },
   clonePhoto: (file: File, name: string, base: string) => { const body = new FormData(); body.append('file', file); body.append('name', name); body.append('base_pack_id', base); return request<{ profile: HandwritingProfile; preview_svg: string; warnings: string[] }>('/api/handwriting/clone-from-photo', { method: 'POST', body }); },
   selectPhotoReuse: (id: string) => request<{ explicit_reuse: boolean }>(`/api/handwriting/profiles/${encodeURIComponent(id)}/select-reuse`, { method: 'POST' }),
+
+  plotterPorts: () => request<{port: string; description: string}[]>('/api/plotter/ports'),
+  plotterConnect: (body: { port: string; baud: number; transport: 'serial' | 'bluetooth'; channel: number; pen_raised_confirmed: boolean }) => request<PlotterSnapshot>('/api/plotter/connect', { method: 'POST', body: JSON.stringify(body) }),
+  plotterDisconnect: () => request<PlotterSnapshot>('/api/plotter/disconnect', {method: 'POST'}),
+  plotterStatus: () => request<PlotterSnapshot>('/api/plotter/status'),
+  plotterSnapshot: () => request<PlotterSnapshot>('/api/plotter/snapshot'),
+  plotterProfile: (body: object) => request<{status: string}>('/api/plotter/profile', {method: 'POST', body: JSON.stringify(body)}),
+  plotterSettings: () => request<Record<string, number>>('/api/plotter/settings'),
+  plotterWriteSetting: (number: number, value: number) => request('/api/plotter/settings', {method: 'POST', body: JSON.stringify({number, value})}),
+  plotterJog: (body: {x: number; y: number; feed: number}) => request('/api/plotter/jog', {method: 'POST', body: JSON.stringify(body)}),
+  plotterPen: (action: 'up' | 'down') => request('/api/plotter/pen', {method: 'POST', body: JSON.stringify({action})}),
+  plotterZero: () => request('/api/plotter/zero', {method: 'POST'}),
+  plotterReturn: () => request('/api/plotter/return', {method: 'POST'}),
+  plotterHome: () => request('/api/plotter/home', {method: 'POST'}),
+  plotterRun: (lines: string[]) => request<PlotterSnapshot>('/api/plotter/run', {method: 'POST', body: JSON.stringify({lines, confirmed: true})}),
+  plotterPause: () => request<PlotterSnapshot>('/api/plotter/pause', {method: 'POST'}),
+  plotterResume: () => request<PlotterSnapshot>('/api/plotter/resume', {method: 'POST'}),
+  plotterStop: () => request<PlotterSnapshot>('/api/plotter/stop', {method: 'POST'}),
 
   health: () => request<HealthResponse>('/api/health'),
   systemInfo: () => request<SystemInfo>('/api/system/info'),

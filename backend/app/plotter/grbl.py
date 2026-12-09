@@ -321,8 +321,8 @@ class GrblDriver:
         with self._write_lock:
             if self.device is None:
                 raise GrblError("Плоттер не подключён")
-            if job and self._abort.is_set():
-                raise GrblError("Задание остановлено")
+            if self._abort.is_set():
+                raise GrblError("Остановлено: переподключите плоттер")
             try:
                 if self.device.write(data) != len(data):
                     raise GrblError("Неполная отправка данных в плоттер")
@@ -420,7 +420,7 @@ class GrblDriver:
                 return dict(self._status)
 
     def status(self) -> dict[str, Any]:
-        if self._running:
+        if self._running or self._desynced:
             return self.snapshot()
         with self._io:
             self._check_ready()
@@ -620,6 +620,7 @@ class GrblDriver:
                 with self._state_lock:
                     self._job["state"] = "completed"
         except Exception as exc:  # noqa: BLE001 - any worker failure must stop queued motion
+            stopped = self._abort.is_set()
             # A buffer can already contain motion when an error arrives. Stop it, never return home.
             with self._write_lock:
                 if not self._abort.is_set() and self.device is not None:
@@ -630,7 +631,7 @@ class GrblDriver:
             self._wco = None
             self._status = None
             with self._state_lock:
-                self._job["state"] = "stopped" if str(exc) == "Задание остановлено" else "error"
+                self._job["state"] = "stopped" if stopped else "error"
                 self._job["error"] = str(exc)
         finally:
             with self._state_lock:
