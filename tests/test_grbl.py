@@ -691,14 +691,13 @@ def test_sheet_jog_preflight_and_exact_safe_sequence(device: tuple[GrblDriver, F
     assert all(b"M3" not in line and b"M5" not in line for line in sent)
     wizard.capture(driver, "br")
     before = len(fake.writes)
-    with pytest.raises(GrblError, match="с одним углом"):
-        wizard.jog(driver, -10, 0)
-    assert not any(line.startswith((b"G1 ", b"G91")) for line in fake.writes[before:])
+    wizard.jog(driver, -10, 0)
+    assert b"G1 X-10 Y0 F1000\n" in fake.writes[before:]
     for dx, dy in ((0, 0), (1, 1), (2, 0)):
         with pytest.raises(GrblError, match="шаг"):
             wizard.jog(driver, dx, dy)
     fake.x = 300
-    with pytest.raises(GrblError, match=r"\[0, 300\]"):
+    with pytest.raises(GrblError, match=r"\[2, 298\]"):
         wizard.jog(driver, 1, 0)
 
 
@@ -790,7 +789,7 @@ def test_sheet_jog_uses_wco_for_machine_bounds(device: tuple[GrblDriver, FakeSer
     from backend.app.plotter.sheet_wizard import SheetWizard
 
     driver, fake = device
-    fake.x, fake.y = 299.5, 100
+    fake.x, fake.y = 298, 100
     fake.wco = (200, 50, 0)
     fake.report_mask = 0
     driver.read_settings()
@@ -798,7 +797,7 @@ def test_sheet_jog_uses_wco_for_machine_bounds(device: tuple[GrblDriver, FakeSer
     wizard = SheetWizard()
     wizard.start(driver, 210, 297)
     before = len(fake.writes)
-    with pytest.raises(GrblError, match=r"\[0, 300\]"):
+    with pytest.raises(GrblError, match=r"\[2, 298\]"):
         wizard.jog(driver, 1, 0)
     assert not any(line.startswith(b"G1 ") for line in fake.writes[before:])
     wizard.jog(driver, -1, 0)

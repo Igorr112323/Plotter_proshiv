@@ -686,23 +686,14 @@ class GrblDriver:
                     machine_x, machine_y = x + current_offset[0], y + current_offset[1]
                 else:
                     machine_x, machine_y = x, y
-                tx, ty = x + dx, y + dy
                 if not (
-                    0 <= machine_x <= 300
-                    and 0 <= machine_y <= 300
-                    and 0 <= machine_x + dx <= 300
-                    and 0 <= machine_y + dy <= 300
-                ):
-                    raise GrblError("Текущая или целевая машинная позиция вне [0, 300] мм")
-                if corners and not (
-                    min(p[0] for p in corners) - 5 <= x <= max(p[0] for p in corners) + 5
-                    and min(p[1] for p in corners) - 5 <= y <= max(p[1] for p in corners) + 5
-                    and min(p[0] for p in corners) - 5 <= tx <= max(p[0] for p in corners) + 5
-                    and min(p[1] for p in corners) - 5 <= ty <= max(p[1] for p in corners) + 5
+                    2 <= machine_x <= 298
+                    and 2 <= machine_y <= 298
+                    and 2 <= machine_x + dx <= 298
+                    and 2 <= machine_y + dy <= 298
                 ):
                     raise GrblError(
-                        "Цель вне прямоугольника отмеченных углов с запасом 5 мм; "
-                        "с одним углом это ограничивает перемещение и мешает отметить остальные углы"
+                        "Текущая или целевая машинная позиция вне [2, 298] мм (отступ от краёв 2 мм)"
                     )
                 self._require_clear_limits(self._status or {}, "XYZ")
 
