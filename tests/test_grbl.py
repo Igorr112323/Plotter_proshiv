@@ -761,3 +761,43 @@ def test_emergency_hold_api_never_resets_or_resumes(
         assert b"~" not in fake.writes[before:] and b"\x18" not in fake.writes[before:]
     finally:
         driver.disconnect()
+
+
+def test_sheet_jog_refuses_unknown_bounds_and_g91_error(device: tuple[GrblDriver, FakeSerial]) -> None:
+    from backend.app.plotter.sheet_wizard import SheetWizard
+
+    driver, fake = device
+    setup_origin(driver)
+    wizard = SheetWizard()
+    wizard.start(driver, 210, 297)
+    driver._settings.pop(130)
+    before = len(fake.writes)
+    with pytest.raises(GrblError, match=r"\$130"):
+        wizard.jog(driver, 1, 0)
+    assert fake.writes[before:] == []
+    driver.read_settings()
+    fake.error_for = "G91"
+    before = len(fake.writes)
+    with pytest.raises(GrblError, match="error:20"):
+        wizard.jog(driver, 1, 0)
+    assert b"G91\n" in fake.writes[before:]
+    assert b"G1 X1 Y0 F1000\n" not in fake.writes[before:]
+
+
+def test_sheet_jog_uses_wco_for_machine_bounds(device: tuple[GrblDriver, FakeSerial]) -> None:
+    from backend.app.plotter.sheet_wizard import SheetWizard
+
+    driver, fake = device
+    fake.x, fake.y = 299.5, 100
+    fake.wco = (200, 50, 0)
+    fake.report_mask = 0
+    driver.read_settings()
+    driver.install_calibration("G1 Z0 F8000", "G1 Z5 F8000")
+    wizard = SheetWizard()
+    wizard.start(driver, 210, 297)
+    before = len(fake.writes)
+    with pytest.raises(GrblError, match=r"\[0, 300\]"):
+        wizard.jog(driver, 1, 0)
+    assert not any(line.startswith(b"G1 ") for line in fake.writes[before:])
+    wizard.jog(driver, -1, 0)
+    assert b"G1 X-1 Y0 F1000\n" in fake.writes[before:]
