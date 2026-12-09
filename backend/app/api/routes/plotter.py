@@ -41,6 +41,7 @@ class ProfileRequest(BaseModel):
     z_min: FiniteFloat = -10
     z_max: FiniteFloat = 10
     homing_enabled: bool = False
+    no_limit_switches: bool = True
 
 
 class SettingRequest(BaseModel):
@@ -102,6 +103,7 @@ def profile(body: ProfileRequest) -> dict[str, str]:
         Bounds(body.min_x, body.min_y, body.max_x, body.max_y, body.max_feed),
         PenConfig(body.pen_mode, body.pen_up, body.pen_down, body.up_command, body.z_min, body.z_max),
         body.homing_enabled,
+        body.no_limit_switches,
     )
     return {"status": "ok"}
 

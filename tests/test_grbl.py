@@ -27,6 +27,7 @@ class FakeSerial:
         self.x, self.y = 63.1, 45.2
         self.wco: tuple[float, float, float] | None = None
         self.pins = ""
+        self.hard_limits = 0
         self.delay = False
         self.waiting: list[bytes] = []
         self.error_for = ""
@@ -54,7 +55,9 @@ class FakeSerial:
             else:
                 line = data.decode().strip()
                 if line == "$$":
-                    self.emit(b"$0=3\n$13=0\n$20=0\n$100=80.000\nok\n")
+                    self.emit(
+                        f"$0=3\n$13=0\n$20=0\n$21={self.hard_limits}\n$22=0\n$100=80.000\nok\n".encode()
+                    )
                 elif line == "G92 X0 Y0":
                     self.wco = (self.x, self.y, 0)
                     self.emit(b"ok\n")
@@ -141,7 +144,7 @@ def test_connect_is_silent_zero_and_limits(device: tuple[GrblDriver, FakeSerial]
 
 def test_settings_explicit_and_pen_calibration(device: tuple[GrblDriver, FakeSerial]) -> None:
     driver, fake = device
-    assert driver.read_settings() == {0: 3, 13: 0, 20: 0, 100: 80}
+    assert driver.read_settings() == {0: 3, 13: 0, 20: 0, 21: 0, 22: 0, 100: 80}
     with pytest.raises(GrblError):
         driver.write_setting(20, 9)
     driver.write_setting(20, 1)
@@ -350,6 +353,9 @@ def test_active_limit_inputs_block_xy_motion(device: tuple[GrblDriver, FakeSeria
     driver, fake = device
     setup_origin(driver)
     fake.pins = "XY"
+    driver.configure(Bounds(), PenConfig(mode="servo", up=10, down=40), False, no_limit_switches=False)
+    fake.hard_limits = 1
+    driver.read_settings()
     before = len(fake.writes)
     with pytest.raises(GrblError, match="концевиков XY"):
         driver.jog(1, 1, 100)
@@ -369,3 +375,16 @@ def test_paused_worker_does_not_enqueue_motion_until_resume(device: tuple[GrblDr
     thread.join(timeout=1)
     assert not thread.is_alive()
     assert fake.writes == [b"G0 X0 Y0\n"]
+
+
+def test_floating_xy_ignored_when_hard_limits_disabled(device: tuple[GrblDriver, FakeSerial]) -> None:
+    driver, fake = device
+    setup_origin(driver)
+    fake.pins = "XY"
+    driver.configure(Bounds(), PenConfig(mode="servo", up=10, down=40), False, no_limit_switches=False)
+    driver.jog(1, 1, 100)
+    assert b"G1 X1 Y1 F100\n" in fake.writes
+    fake.hard_limits = 1
+    driver.read_settings()
+    driver.configure(Bounds(), PenConfig(mode="servo", up=10, down=40), False, no_limit_switches=True)
+    driver.jog(1, 1, 100)  # user explicitly declares the pins unconnected

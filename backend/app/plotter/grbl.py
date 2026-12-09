@@ -275,6 +275,8 @@ class GrblDriver:
         self.bounds = Bounds()
         self.pen = PenConfig()
         self.homing_enabled = False
+        self.no_limit_switches = True
+        self._settings: dict[int, float] = {}
         self._io = threading.RLock()
         self._write_lock = threading.Lock()
         self._state_lock = threading.RLock()
@@ -308,6 +310,7 @@ class GrblDriver:
             self._status = None
             self._desynced = False
             self._report_mm_verified = False
+            self._settings = {}
             self._abort.clear()
             self._paused.clear()
             self._job = {"state": "idle", "total": 0, "acked": 0, "error": None}
@@ -464,6 +467,8 @@ class GrblDriver:
                 "job": dict(self._job),
                 "desynced": self._desynced,
                 "report_mm_verified": self._report_mm_verified,
+                "settings": dict(self._settings),
+                "no_limit_switches": self.no_limit_switches,
             }
 
     @staticmethod
@@ -475,8 +480,13 @@ class GrblDriver:
             raise GrblError("Рабочая позиция неизвестна: запросите WCO или установите ноль здесь")
         return float(wpos[0]), float(wpos[1])
 
-    @staticmethod
-    def _require_clear_limits(status: dict[str, Any], axes: str = "XYZ") -> None:
+    def _require_clear_limits(self, status: dict[str, Any], axes: str = "XYZ") -> None:
+        # With disconnected switches XY inputs may float; never interpret them as trips
+        # if the user explicitly says they are absent or GRBL hard limits are disabled.
+        if self.no_limit_switches or self._settings.get(21) == 0:
+            axes = axes.replace("X", "").replace("Y", "")
+        elif self._settings.get(21) != 1 and any(axis in axes for axis in "XY"):
+            raise GrblError("Неизвестно состояние $21; прочитайте настройки контроллера")
         active = "".join(axis for axis in axes if axis in status.get("pins", ""))
         if active:
             raise GrblError(f"Активны входы концевиков {active}; проверьте проводку и состояние до движения")
@@ -485,6 +495,7 @@ class GrblDriver:
         with self._io:
             self._check_ready()
             settings = parse_settings(self._exchange("$$"))
+            self._settings = settings
             self._report_mm_verified = settings.get(13) == 0
             return settings
 
@@ -529,12 +540,15 @@ class GrblDriver:
             if status["state"].lower() != "idle":
                 raise GrblError("Менять настройки можно только в состоянии Idle")
             self._exchange(f"${number}={_fmt(value)}")
+            self._settings.pop(number, None)
             if number == 13:
                 self._report_mm_verified = False
                 self._wco = None
                 self._status = None
 
-    def configure(self, bounds: Bounds, pen: PenConfig, homing_enabled: bool) -> None:
+    def configure(
+        self, bounds: Bounds, pen: PenConfig, homing_enabled: bool, no_limit_switches: bool = True
+    ) -> None:
         values = (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y, bounds.max_feed)
         if (
             not all(math.isfinite(v) for v in values)
@@ -549,6 +563,7 @@ class GrblDriver:
             if self._running:
                 raise GrblError("Нельзя менять профиль во время задания")
             self.bounds, self.pen, self.homing_enabled = bounds, pen, homing_enabled
+            self.no_limit_switches = no_limit_switches
 
     def zero_here(self) -> None:
         with self._io:
