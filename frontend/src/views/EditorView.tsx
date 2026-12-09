@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { A4Editor } from '../components/editor/A4Editor';
 import { LeftSidebar } from '../components/layout/LeftSidebar';
 import { Inspector } from '../components/layout/Inspector';
 import { ProofreadDrawer } from '../components/layout/ProofreadDrawer';
@@ -36,11 +38,15 @@ function AnalysisOverlayModal() {
 }
 
 export function EditorView() {
+  const [a4Mode, setA4Mode] = useState(false);
   const leftSidebarOpen = useAppStore((s) => s.leftSidebarOpen);
   const inspectorOpen = useAppStore((s) => s.inspectorOpen);
 
   return (
-    <div className="flex h-full min-h-0 w-full overflow-hidden">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
+      <div className="flex shrink-0 justify-end border-b border-hairline bg-surface px-3 py-1"><button className="rounded-lg border border-hairline px-2 py-1 text-xs" onClick={() => setA4Mode(!a4Mode)}>{a4Mode ? 'Вернуться к анализу' : 'Открыть холст A4 · предварительно'}</button></div>
+      <div className={a4Mode ? 'min-h-0 flex-1' : 'hidden'}><A4Editor /></div>
+      <div className={a4Mode ? 'hidden' : 'flex min-h-0 flex-1'}>
       {leftSidebarOpen && <LeftSidebar />}
       <main className="relative min-w-0 flex-1">
         <SheetCanvas />
@@ -48,6 +54,7 @@ export function EditorView() {
       {inspectorOpen && <Inspector />}
       <ProofreadDrawer />
       <AnalysisOverlayModal />
+      </div>
     </div>
   );
 }
