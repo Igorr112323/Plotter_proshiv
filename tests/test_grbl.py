@@ -574,3 +574,30 @@ def test_pen_calibration_waits_for_idle_after_ack(monkeypatch: pytest.MonkeyPatc
         assert fake.writes[i + 1 :] == [b"?", b"?", b"?"]
     finally:
         driver.disconnect()
+
+
+def test_legacy_routes_cannot_bypass_sheet_print_gate(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.app.api.routes import plotter
+
+    fake = FakeSerial()
+    driver = GrblDriver(timeout=0.3)
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fake)
+    monkeypatch.setattr(plotter, "driver", driver)
+    try:
+        driver.connect("COM9")
+        setup_origin(driver)
+        before = len(fake.writes)
+        for path, body in (
+            ("/api/plotter/run", {"lines": ["G0 X1 Y1"], "confirmed": True}),
+            ("/api/plotter/jog", {"x": 1, "y": 0}),
+            ("/api/plotter/return", {}),
+            ("/api/plotter/home", {}),
+            ("/api/plotter/terminal", {"command": "G0 X1 Y1"}),
+            ("/api/plotter/terminal", {"command": "M3 S255"}),
+        ):
+            assert client.post(path, json=body).status_code == 409
+        assert fake.writes[before:] == []
+    finally:
+        driver.disconnect()
