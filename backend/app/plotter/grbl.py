@@ -327,6 +327,7 @@ class GrblDriver:
         self._rx = bytearray()
         self._wco: tuple[float | None, float | None, float | None] | None = None
         self._status: dict[str, Any] | None = None
+        self._last_status_line = ""
         self._job: dict[str, Any] = {"state": "idle", "total": 0, "acked": 0, "error": None}
 
     def connect(self, port: str, baud: int = 115200, *, transport: str = "serial", channel: int = 1) -> None:
@@ -417,6 +418,7 @@ class GrblDriver:
     def _handle(self, line: str) -> str:
         if line.startswith("<") and line.endswith(">"):
             status = parse_status(line, self._wco)
+            self._last_status_line = line
             with self._state_lock:
                 self._status = status
                 self._wco = status["wco"]
@@ -485,6 +487,29 @@ class GrblDriver:
             self._exchange("G21")
             self._exchange("G90")
             return self._exchange(clean[0])
+
+    def terminal(self, command: str) -> list[str]:
+        """Diagnostic terminal with a safe allowlist: raw modal changes cannot bypass limits."""
+        line = command.strip().upper()
+        if not line or not line.isascii() or any(ch in line for ch in "\r\n"):
+            raise GrblError("Нужна одна ASCII-команда")
+        if line == "?":
+            with self._io:
+                self._check_ready()
+                self._status_locked()
+                return [self._last_status_line]
+        if line == "$$":
+            return [f"${key}={_fmt(value)}" for key, value in sorted(self.read_settings().items())] + ["ok"]
+        if line == "G92 X0 Y0":
+            self.zero_here()
+            return ["ok"]
+        if line in {"$I", "$G", "$#", "$N"}:
+            with self._io:
+                self._check_ready()
+                return [*self._exchange(line), "ok"]
+        if line.startswith(("G0 ", "G00 ", "G1 ", "G01 ")) and not re.search(r"\bZ", line):
+            return [*self.send_line(line), "ok"]
+        raise GrblError("Команда терминала не поддерживается безопасной проверкой границ; она не отправлена")
 
     def _status_locked(self) -> dict[str, Any]:
         self._write(b"?", job=self._running)
@@ -742,9 +767,9 @@ class GrblDriver:
                 and (not status.get("wpos") or status["wpos"][2] is None)
             ):
                 raise GrblError("Для движения пера по Z нужны рабочие координаты Z и WCO")
-            clean = validate_job(lines, start, self.bounds, self.pen)
             if not self.calibrated or self.pen.mode == "disabled":
                 raise GrblError("Перед заданием пройдите мастер калибровки пера")
+            clean = validate_job(lines, start, self.bounds, self.pen)
             self._paused.clear()
             with self._state_lock:
                 self._running = True

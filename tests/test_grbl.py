@@ -105,6 +105,7 @@ def setup_origin(driver: GrblDriver) -> None:
     driver.read_settings()
     driver.zero_here()
     driver.configure(Bounds(), PenConfig(mode="servo", up=10, down=40), False)
+    driver.install_calibration("M3 S0", "M3 S255")
 
 
 def test_status_parser_and_settings() -> None:
@@ -152,11 +153,12 @@ def test_settings_explicit_and_pen_calibration(device: tuple[GrblDriver, FakeSer
     setup_origin(driver)
     driver.set_pen(True)
     driver.set_pen(False)
-    assert b"M3 S10\n" in fake.writes and b"M3 S40\n" in fake.writes
-    driver.configure(Bounds(), PenConfig(mode="z", up=2, down=-1), False)
+    assert b"M3 S0\n" in fake.writes and b"M3 S255\n" in fake.writes
+    driver.clear_calibration()
+    driver.install_calibration("G0 Z2", "G1 Z-2 F100")
     driver.set_pen(True)
     driver.set_pen(False)
-    assert b"G0 Z2\n" in fake.writes and b"G0 Z-1\n" in fake.writes
+    assert b"G0 Z2\n" in fake.writes and b"G1 Z-2 F100\n" in fake.writes
     with pytest.raises(GrblError):
         driver.home()
 
@@ -184,11 +186,11 @@ def test_job_preflight_is_fail_closed() -> None:
 def test_stream_acks_return_pen_up_and_error_stops(device: tuple[GrblDriver, FakeSerial]) -> None:
     driver, fake = device
     setup_origin(driver)
-    driver.start_stream(["G0 X5 Y5", "M3 S40", "G1 X10 Y10 F500", "M3 S10"])
+    driver.start_stream(["G0 X5 Y5", "M3 S255", "G1 X10 Y10 F500", "M3 S0"])
     snap = wait_job(driver)
     assert snap["job"]["state"] == "completed" and snap["job"]["acked"] == 4
     assert fake.writes[-2:] == [b"G0 X0 Y0\n", b"?"]
-    assert fake.writes[-4] == b"M3 S10\n"  # raise before returning to origin
+    assert fake.writes[-4] == b"M3 S0\n"  # raise before returning to origin
     fake.error_for = "G1 X20 Y20 F500"
     driver.start_stream(["G1 X20 Y20 F500", "G1 X30 Y30 F500"])
     snap = wait_job(driver)
@@ -335,11 +337,25 @@ def test_plotter_api_fake_serial_end_to_end(client: TestClient, monkeypatch: pyt
             ).status_code
             == 200
         )
+        assert client.post("/api/plotter/pen", json={"action": "up"}).status_code == 409
+        assert client.post("/api/plotter/calibration/start", json={"initial": "down"}).status_code == 200
+        for index, result in ((0, "up"), (1, "down")):
+            assert (
+                client.post(
+                    "/api/plotter/calibration/test", json={"index": index, "confirmed": True}
+                ).status_code
+                == 200
+            )
+            assert client.post("/api/plotter/calibration/observe", json={"result": result}).status_code == 200
+        assert (
+            client.post("/api/plotter/calibration/finish", json={"up": "M5", "down": "M3 S0"}).status_code
+            == 200
+        )
         assert client.post("/api/plotter/pen", json={"action": "up"}).status_code == 200
         assert client.post("/api/plotter/jog", json={"x": -1, "y": 0, "feed": 500}).status_code == 409
         assert (
             client.post(
-                "/api/plotter/run", json={"lines": ["G0 X1 Y2", "M3 S40", "G1 X2 Y3 F500"], "confirmed": True}
+                "/api/plotter/run", json={"lines": ["G0 X1 Y2", "M3 S0", "G1 X2 Y3 F500"], "confirmed": True}
             ).status_code
             == 200
         )

@@ -225,3 +225,12 @@ def calibration_skip() -> dict:
 @router.post("/calibration/finish")
 def calibration_finish(body: CalibrationFinish) -> dict:
     return _call(wizard.finish, driver, body.up, body.down)
+
+
+class TerminalRequest(BaseModel):
+    command: str = Field(min_length=1, max_length=100)
+
+
+@router.post("/terminal")
+def terminal(body: TerminalRequest) -> dict:
+    return {"lines": _call(driver.terminal, body.command)}
