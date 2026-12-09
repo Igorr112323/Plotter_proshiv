@@ -157,3 +157,28 @@ def test_rotated_a4_height_exceeds_specified_300mm_machine_envelope(angle: int) 
     radians = math.radians(angle)
     required_height = 210 * math.sin(radians) + 297 * math.cos(radians)
     assert required_height > 300  # geometric conflict, independent of translation or controller settings
+
+
+def test_machine_envelope_zero_and_five_degrees() -> None:
+    from backend.app.plotter.sheet_calibration import sheet_machine_fit
+
+    flat = rotated()
+    # Move a 210×297 sheet to machine origin: fits the full 300×300 envelope.
+    points = Corners(
+        bl=MachinePoint(x=0, y=0),
+        br=MachinePoint(x=210, y=0),
+        tl=MachinePoint(x=0, y=297),
+        tr=MachinePoint(x=210, y=297),
+    )
+    assert sheet_machine_fit(points, "MPos", None)["fits"] is True
+    rotated_points = rotated(5).corners
+    result = sheet_machine_fit(rotated_points, "MPos", None)
+    assert not result["fits"]
+    assert result["angleDegrees"] == pytest.approx(5)
+    assert result["heightMm"] == pytest.approx(314.1725, abs=0.001)
+    assert "300×300" in str(result["message"]) and "0,8°" in str(result["message"])
+    assert sheet_machine_fit(flat.corners, "MPos", None)["fits"] is False  # placement also matters
+    translated = Corners.model_validate(
+        {name: {"x": getattr(points, name).x - 5, "y": getattr(points, name).y - 5} for name in CORNER_ORDER}
+    )
+    assert sheet_machine_fit(translated, "WPos", MachinePoint(x=5, y=5))["fits"] is True

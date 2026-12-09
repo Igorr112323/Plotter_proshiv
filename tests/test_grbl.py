@@ -505,7 +505,7 @@ def test_sheet_wizard_captures_only_idle_machine_positions_and_persists(
             ).status_code
             == 409
         )
-        for corner, x, y in (("bl", 12, 6), ("br", 222, 6), ("tl", 12, 303), ("tr", 180, 303)):
+        for corner, x, y in (("bl", 12, 2), ("br", 222, 2), ("tl", 12, 299), ("tr", 180, 299)):
             fake.x, fake.y = x, y
             before = len(fake.writes)
             response = client.post(
@@ -524,7 +524,7 @@ def test_sheet_wizard_captures_only_idle_machine_positions_and_persists(
         finished = client.post("/api/plotter/sheet/finish")
         assert finished.status_code == 200
         assert finished.json()["saved"]["port"] == "COM9"
-        assert client.get("/api/plotter/sheet").json()["saved"]["corners"]["tr"] == {"x": 222, "y": 303}
+        assert client.get("/api/plotter/sheet").json()["saved"]["corners"]["tr"] == {"x": 222, "y": 299}
         assert client.post("/api/plotter/sheet/reset", json={}).status_code == 400
         assert client.post("/api/plotter/sheet/reset", json={"confirmed": True}).json()["saved"] is None
     finally:
@@ -631,13 +631,13 @@ def test_sheet_capture_uses_status_field_selected_by_10(device: tuple[GrblDriver
     with pytest.raises(GrblError, match="WCO"):
         wizard.capture(driver, "bl")
     fake.wco = (10, 20, 0)
-    for corner, x, y in (("bl", 12, 26), ("br", 222, 26), ("tl", 12, 323), ("tr", 222, 323)):
+    for corner, x, y in (("bl", 12, 2), ("br", 222, 2), ("tl", 12, 299), ("tr", 222, 299)):
         fake.x, fake.y = x, y
         wizard.capture(driver, corner)
     result = wizard.finish(driver)
     assert result["saved"]["coordinateFrame"] == "WPos"
-    assert result["saved"]["workOffsetXY"] == {"x": 12, "y": 26}
-    assert result["saved"]["machineOriginBL"] == {"x": 12, "y": 26}
+    assert result["saved"]["workOffsetXY"] == {"x": 12, "y": 2}
+    assert result["saved"]["machineOriginBL"] == {"x": 12, "y": 2}
     assert result["saved"]["corners"]["br"] == {"x": 210, "y": 0}
     assert result["saved"]["corners"]["bl"] == {"x": 0, "y": 0}
     assert result["saved"]["offsetsFromBL"]["tl"] == {"x": 0, "y": 297}

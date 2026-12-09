@@ -62,6 +62,38 @@ def geometry_issues(corners: Corners, width: float, height: float) -> list[str]:
     return errors
 
 
+def sheet_machine_fit(corners: Corners, frame: str, offset: MachinePoint | None) -> dict[str, object]:
+    """Report the measured envelope against the stated 0..300 machine range."""
+    if frame not in ("MPos", "WPos") or (frame == "WPos" and offset is None):
+        raise ValueError("Неизвестная система координат или смещение WCO")
+    ox = offset.x if frame == "WPos" and offset else 0.0
+    oy = offset.y if frame == "WPos" and offset else 0.0
+    points = [getattr(corners, name) for name in CORNER_ORDER]
+    xs = [p.x + ox for p in points]
+    ys = [p.y + oy for p in points]
+    width, height = max(xs) - min(xs), max(ys) - min(ys)
+    angle = math.degrees(math.atan2(corners.br.y - corners.bl.y, corners.br.x - corners.bl.x))
+    fits = min(xs) >= 0 and min(ys) >= 0 and max(xs) <= 300 and max(ys) <= 300
+    message = None
+    if not fits:
+        message = (
+            f"Лист повёрнут на {angle:.1f}°. Габариты {width:.1f}×{height:.1f} мм или расположение "
+            "выходят за пределы машины 300×300 мм. Положите лист ровнее и внутри рабочей области; "
+            "для A4 допустимый поворот около 0,8° при полном ходе."
+        )
+    return {
+        "angleDegrees": angle,
+        "widthMm": width,
+        "heightMm": height,
+        "minX": min(xs),
+        "maxX": max(xs),
+        "minY": min(ys),
+        "maxY": max(ys),
+        "fits": fits,
+        "message": message,
+    }
+
+
 class SheetCalibration(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: Literal[1] = 1

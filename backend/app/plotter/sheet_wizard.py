@@ -18,6 +18,7 @@ from backend.app.plotter.sheet_calibration import (
     load_calibration,
     reset_calibration,
     save_calibration,
+    sheet_machine_fit,
 )
 
 
@@ -49,6 +50,7 @@ class SheetWizard:
                 "port": driver.connection_port,
                 "corners": {},
                 "errors": [],
+                "fit": None,
                 "frame": None,
                 "work_offset_xy": None,
                 "machine_origin_bl": None,
@@ -99,8 +101,15 @@ class SheetWizard:
             if len(points) == 4:
                 corners = Corners.model_validate(points)
                 self._draft["errors"] = geometry_issues(corners, self._draft["width"], self._draft["height"])
+                raw_offset = self._draft["work_offset_xy"]
+                work_offset = MachinePoint(x=raw_offset[0], y=raw_offset[1]) if raw_offset else None
+                fit = sheet_machine_fit(corners, frame, work_offset)
+                self._draft["fit"] = fit
+                if not fit["fits"]:
+                    self._draft["errors"].append(fit["message"])
             else:
                 self._draft["errors"] = []
+                self._draft["fit"] = None
             return self.state(driver)
 
     def jog(self, driver: GrblDriver, dx: float, dy: float) -> dict[str, Any]:

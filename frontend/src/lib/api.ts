@@ -84,7 +84,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export type SheetCorner = 'br' | 'bl' | 'tl' | 'tr';
 export type SheetState = {
   saved: null | {sheetWidthMm: number; sheetHeightMm: number; createdAt: string; port: string; corners: Record<SheetCorner, {x: number; y: number}>};
-  draft: null | {width: number; height: number; port: string; corners: Partial<Record<SheetCorner, {x: number; y: number}>>; errors: string[]; session_valid: boolean};
+  draft: null | {width: number; height: number; port: string; corners: Partial<Record<SheetCorner, {x: number; y: number}>>; errors: string[]; fit?: null | {fits:boolean; angleDegrees:number; widthMm:number; heightMm:number}; session_valid: boolean};
 };
 export type CalibrationState = { initial: 'up' | 'down' | 'unknown' | null; next_index: number; pending: string | null; candidates: string[]; observations: {command: string; result: string}[] };
 export type PlotterSnapshot = {
