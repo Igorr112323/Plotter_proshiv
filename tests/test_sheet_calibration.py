@@ -150,3 +150,10 @@ def test_editor_preview_and_machine_coordinates_share_single_y_inversion(client:
     assert result["work_offsets"][0][0] == pytest.approx(c.work_offset(20, 297 - 30))
     expected_x, expected_y = result["work_offsets"][0][0]
     assert build_sheet_plan(c, [[(20, 30), (21, 30)]])[3] == f"G0 X{expected_x:.3f} Y{expected_y:.3f} F5000"
+
+
+@pytest.mark.parametrize("angle", [5, 10])
+def test_rotated_a4_height_exceeds_specified_300mm_machine_envelope(angle: int) -> None:
+    radians = math.radians(angle)
+    required_height = 210 * math.sin(radians) + 297 * math.cos(radians)
+    assert required_height > 300  # geometric conflict, independent of translation or controller settings

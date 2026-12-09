@@ -392,7 +392,7 @@ class GrblDriver:
             with self._state_lock:
                 self._status = status
                 self._wco = status["wco"]
-                if status["state"].lower().startswith(("alarm", "sleep")):
+                if status["state"].lower().startswith(("alarm", "sleep", "hold", "door")):
                     self._pen_state = "unknown"
             if self._running:
                 self._require_clear_limits(status)
