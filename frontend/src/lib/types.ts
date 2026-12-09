@@ -1,3 +1,4 @@
+import type { EditorDocument } from './editor/model';
 export type AppTab = 'import' | 'editor' | 'handwriting' | 'plotter';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
@@ -139,6 +140,7 @@ export interface ProjectManifest {
 export interface OpenProjectResponse {
   manifest: ProjectManifest;
   documents: CurrentDocuments;
+  editor?: EditorDocument | null;
 }
 
 export type LayerId =

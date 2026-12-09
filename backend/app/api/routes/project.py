@@ -16,6 +16,7 @@ from backend import __version__
 from backend.app.core.config import content_disposition
 from backend.app.core.settings_store import get_settings_store
 from backend.app.models.common import LEGACY_GRAVITY_FIELDS, CurrentDocuments, ProjectManifest
+from backend.app.models.editor import EditorDocument, EditorSaveRequest
 from backend.app.services.baseline_gravity.config import (
     BaselineGravityConfig,
     legacy_float_view,
@@ -44,10 +45,20 @@ class OpenProjectResponse(BaseModel):
     demo_enabled: bool = False
     use_pipeline: bool = False
     pipeline_pages: list[int] = []
+    editor: EditorDocument | None = None
 
 
 @router.get("/download")
 async def download_project(name: Annotated[str, Query(max_length=120)] = "Без названия") -> StreamingResponse:
+    return _download_project(name)
+
+
+@router.post("/download-with-editor")
+async def download_with_editor(body: EditorSaveRequest) -> StreamingResponse:
+    return _download_project(body.name, body.editor)
+
+
+def _download_project(name: str, editor: EditorDocument | None = None) -> StreamingResponse:
     store = get_document_store()
     current = store.get_current()
     settings = get_settings_store().get()
@@ -62,6 +73,7 @@ async def download_project(name: Annotated[str, Query(max_length=120)] = "Без
         updated_at=now,
         documents=present_roles,  # type: ignore[arg-type]
         settings=settings,
+        format_version=3 if editor else 1,
     )
 
     session = get_handwriting_session()
@@ -101,6 +113,16 @@ async def download_project(name: Annotated[str, Query(max_length=120)] = "Без
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", json.dumps(manifest_dict, ensure_ascii=False, indent=2))
+        if editor is not None:
+            archive.writestr("editor.json", editor.model_dump_json(exclude_none=True, indent=2))
+            ids = {
+                layer.profileId
+                for page in editor.pages
+                for layer in page.layers
+                if getattr(layer, "type", None) == "text" and layer.profileId
+            }
+            saved_profiles = [p.model_dump(mode="json") for pid in sorted(ids) if (p := reg.get(pid))]
+            archive.writestr("editor_profiles.json", json.dumps(saved_profiles, ensure_ascii=False, indent=2))
         archive.writestr("handwriting.json", json.dumps(hw_payload, ensure_ascii=False, indent=2))
         archive.writestr("blocks.json", json.dumps(blocks_payload, ensure_ascii=False, indent=2) + "\n")
         for role, doc in (("blank", current.blank), ("filled", current.filled)):
@@ -133,6 +155,19 @@ async def open_project(file: Annotated[UploadFile, File()]) -> OpenProjectRespon
             manifest = ProjectManifest.model_validate(manifest_raw)
             settings_had_gravity = isinstance(manifest_raw.get("settings"), dict) and (
                 "gravity" in manifest_raw["settings"]
+            )
+            editor = (
+                EditorDocument.model_validate_json(archive.read("editor.json"))
+                if "editor.json" in names
+                else None
+            )
+            editor_profiles = (
+                [
+                    HandwritingProfile.model_validate(p)
+                    for p in json.loads(archive.read("editor_profiles.json"))
+                ]
+                if "editor_profiles.json" in names
+                else []
             )
             hw_data = json.loads(archive.read("handwriting.json")) if "handwriting.json" in names else None
             blocks_data = json.loads(archive.read("blocks.json")) if "blocks.json" in names else []
@@ -195,6 +230,8 @@ async def open_project(file: Annotated[UploadFile, File()]) -> OpenProjectRespon
     restored_page_count = pipeline_store.import_payload(pipeline_raw) if pipeline_raw else 0
     session = get_handwriting_session()
     session.project_name = manifest.name
+    if editor_profiles:
+        get_profile_registry().restore(backup=ProfileBackup(profiles=editor_profiles), replace=False)
     if restored_profile is not None:
         get_profile_registry().restore(backup=ProfileBackup(profiles=[restored_profile]), replace=False)
         session.active_profile_id = restored_profile.id
@@ -217,4 +254,5 @@ async def open_project(file: Annotated[UploadFile, File()]) -> OpenProjectRespon
         demo_enabled=session.demo_enabled,
         use_pipeline=session.use_pipeline,
         pipeline_pages=pipeline_store.list_pages(),
+        editor=editor,
     )

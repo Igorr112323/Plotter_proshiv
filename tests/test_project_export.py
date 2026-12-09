@@ -62,3 +62,71 @@ def test_svg_export_uses_real_millimetres(client: TestClient) -> None:
     assert 'id="plotter-safe-zone"' in svg
     assert 'y="21.5"' in svg
     assert 'id="handwriting"' in svg
+
+
+def test_v3_editor_roundtrip_and_v2_migration(client: TestClient) -> None:
+    doc = {
+        "pages": [
+            {
+                "id": "a4-page",
+                "name": "Страница 1",
+                "guides": [70.2],
+                "layers": [
+                    {
+                        "id": "t",
+                        "name": "Текст",
+                        "type": "text",
+                        "visible": True,
+                        "locked": False,
+                        "x": 20,
+                        "baseline": 70.3,
+                        "width": 80,
+                        "text": "Пример",
+                        "profileId": "",
+                        "xHeight": 1.9,
+                        "ascender": 1,
+                        "descender": 0.8,
+                        "letterSpacing": 0.14,
+                        "wordSpacing": 0.85,
+                        "linePitch": 5.69,
+                        "align": "center",
+                    },
+                    {
+                        "id": "l",
+                        "name": "Выноска",
+                        "type": "line",
+                        "visible": True,
+                        "locked": True,
+                        "points": [{"x": 5, "y": 7}, {"x": 9, "y": 13}, {"x": 16, "y": 15}],
+                        "arrow": True,
+                    },
+                ],
+            },
+            {"id": "page2", "name": "Страница 2", "guides": [], "layers": []},
+        ],
+        "activePageId": "a4-page",
+    }
+    response = client.post("/api/project/download-with-editor", json={"name": "Пример", "editor": doc})
+    assert response.status_code == 200, response.text
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert "editor.json" in archive.namelist()
+        assert archive.read("manifest.json")
+    opened = client.post(
+        "/api/project/open", files={"file": ("v3.inkflow", response.content, "application/zip")}
+    )
+    assert opened.status_code == 200
+    assert opened.json()["editor"] == doc
+    assert opened.json()["manifest"]["format_version"] == 3
+    old = client.get("/api/project/download").content
+    opened_old = client.post("/api/project/open", files={"file": ("v2.inkflow", old, "application/zip")})
+    assert opened_old.status_code == 200 and opened_old.json()["editor"] is None
+    updated = client.post("/api/project/download-with-editor", json={"name": "Обновлённый", "editor": doc})
+    assert updated.status_code == 200
+
+
+def test_v3_rejects_bad_editor_document(client: TestClient) -> None:
+    bad = {"pages": [{"id": "p", "name": "1", "guides": [], "layers": []}], "activePageId": "other"}
+    assert (
+        client.post("/api/project/download-with-editor", json={"name": "Ошибка", "editor": bad}).status_code
+        == 422
+    )

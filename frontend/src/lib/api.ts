@@ -1,3 +1,4 @@
+import type { EditorDocument } from './editor/model';
 import type {
   AnalysisOptions,
   AppSettings,
@@ -128,8 +129,10 @@ export const api = {
     return request<OpenProjectResponse>('/api/project/open', { method: 'POST', body: form });
   },
 
-  async downloadProject(name: string): Promise<void> {
-    const response = await fetch(`/api/project/download?name=${encodeURIComponent(name)}`);
+  async downloadProject(name: string, editor?: EditorDocument): Promise<void> {
+    const response = editor
+      ? await fetch('/api/project/download-with-editor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({name, editor}) })
+      : await fetch(`/api/project/download?name=${encodeURIComponent(name)}`);
     if (!response.ok) await parseError(response);
     const blob = await response.blob();
     downloadBlob(blob, `${safeFilename(name, 'InkFlow-проект')}.inkflow`);

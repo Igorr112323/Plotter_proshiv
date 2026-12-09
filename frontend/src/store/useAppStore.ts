@@ -1,3 +1,4 @@
+import { useEditorStore } from './useEditorStore';
 import { create } from 'zustand';
 import { api, ApiError } from '../lib/api';
 import {
@@ -637,6 +638,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ uploadingRole: 'project' });
     try {
       const result = await api.openProject(file);
+      useEditorStore.getState().loadDocument(result.editor ?? null);
       set({
         blank: result.documents.blank,
         filled: result.documents.filled,
@@ -664,7 +666,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   saveProjectFile: async () => {
     set({ exporting: true });
     try {
-      await api.downloadProject(get().projectName);
+      await api.downloadProject(get().projectName, useEditorStore.getState().history.present);
       get().pushToast('Проект .inkflow сохранён', 'success');
     } catch (err) {
       get().pushToast(errorMessage(err), 'error');

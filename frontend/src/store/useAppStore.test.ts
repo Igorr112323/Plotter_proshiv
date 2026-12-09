@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from './useAppStore';
+import { useEditorStore } from './useEditorStore';
+import { api } from '../lib/api';
 
 vi.mock('../lib/api', () => ({
   ApiError: class ApiError extends Error {},
   api: {
     updateSettings: vi.fn().mockResolvedValue({}),
+    downloadProject: vi.fn().mockResolvedValue(undefined),
     health: vi.fn(),
     getSettings: vi.fn(),
     getCurrentDocuments: vi.fn(),
@@ -49,6 +52,12 @@ describe('useAppStore undo/redo & tools', () => {
     expect(useAppStore.getState().past).toHaveLength(1);
     useAppStore.getState().undo();
     expect(useAppStore.getState().settings.clip_top_mm).toBe(initialClip);
+  });
+
+  it('передаёт редактор в сохранение проекта', async () => {
+    useEditorStore.getState().loadDocument({ pages: [{ id:'a4-page', name:'Лист', guides:[50], layers:[] }], activePageId:'a4-page' });
+    await useAppStore.getState().saveProjectFile();
+    expect(api.downloadProject).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ pages: [expect.objectContaining({ guides: [50] })] }));
   });
 
   it('clamps zoom between 25% and 400%', () => {
