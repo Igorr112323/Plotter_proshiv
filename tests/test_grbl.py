@@ -356,3 +356,16 @@ def test_active_limit_inputs_block_xy_motion(device: tuple[GrblDriver, FakeSeria
     with pytest.raises(GrblError, match="концевиков XY"):
         driver.start_stream(["G0 X1 Y1"])
     assert not any(item.startswith((b"G1 ", b"G0 ")) for item in fake.writes[before:])
+
+
+def test_paused_worker_does_not_enqueue_motion_until_resume(device: tuple[GrblDriver, FakeSerial]) -> None:
+    driver, fake = device
+    driver._paused.set()
+    thread = threading.Thread(target=driver._write, args=(b"G0 X0 Y0\n",), kwargs={"job": True})
+    thread.start()
+    time.sleep(0.08)
+    assert b"G0 X0 Y0\n" not in fake.writes
+    driver._paused.clear()
+    thread.join(timeout=1)
+    assert not thread.is_alive()
+    assert fake.writes == [b"G0 X0 Y0\n"]

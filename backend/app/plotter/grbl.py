@@ -324,18 +324,23 @@ class GrblDriver:
             self._rx.clear()
 
     def _write(self, data: bytes, *, job: bool = False) -> None:
-        with self._write_lock:
-            if self.device is None:
-                raise GrblError("Плоттер не подключён")
-            if self._abort.is_set():
-                raise GrblError("Остановлено: переподключите плоттер")
-            try:
-                if self.device.write(data) != len(data):
-                    self._desynced = True
-                    raise GrblError("Неполная отправка данных в плоттер; переподключите устройство")
-            except (OSError, serial.SerialException) as exc:
-                self._desynced = True
-                raise GrblError(f"Ошибка передачи: {exc}") from exc
+        while True:
+            with self._write_lock:
+                if self.device is None:
+                    raise GrblError("Плоттер не подключён")
+                if self._abort.is_set():
+                    raise GrblError("Остановлено: переподключите плоттер")
+                # Status queries are realtime-safe during hold; never enqueue motion on pause.
+                if not (job and data != b"?" and self._paused.is_set()):
+                    try:
+                        if self.device.write(data) != len(data):
+                            self._desynced = True
+                            raise GrblError("Неполная отправка данных в плоттер; переподключите устройство")
+                    except (OSError, serial.SerialException) as exc:
+                        self._desynced = True
+                        raise GrblError(f"Ошибка передачи: {exc}") from exc
+                    return
+            time.sleep(0.02)
 
     def _line(self, deadline: float, *, pause_aware: bool = False) -> str:
         while time.monotonic() < deadline or (pause_aware and self._paused.is_set()):
@@ -613,6 +618,10 @@ class GrblDriver:
             self._exchange("$H", timeout=120)
             self._wco = None
             self._status = None
+
+    def stream(self, lines: list[str]) -> None:
+        """Start an asynchronous job; inspect snapshot() for acknowledgements and outcome."""
+        self.start_stream(lines)
 
     def start_stream(self, lines: list[str]) -> None:
         with self._io:
