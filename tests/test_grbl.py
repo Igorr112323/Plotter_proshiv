@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+import socket
+import threading
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app.plotter import grbl
+from backend.app.plotter.grbl import (
+    Bounds,
+    GrblDriver,
+    GrblError,
+    PenConfig,
+    parse_settings,
+    parse_status,
+    validate_job,
+)
+
+
+class FakeSerial:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.buffer = bytearray()
+        self.writes: list[bytes] = []
+        self.x, self.y = 63.1, 45.2
+        self.wco: tuple[float, float, float] | None = None
+        self.delay = False
+        self.waiting: list[bytes] = []
+        self.error_for = ""
+        self.closed = False
+
+    def emit(self, data: bytes) -> None:
+        self.buffer.extend(data)
+
+    def write(self, data: bytes) -> int:
+        with self.lock:
+            self.writes.append(data)
+            if data == b"?":
+                wco = "" if self.wco is None else f"|WCO:{self.wco[0]},{self.wco[1]},0"
+                self.emit(f"<Idle|MPos:{self.x:.3f},{self.y:.3f},0.000|FS:0,0|Pn:XY{wco}>\n".encode())
+            elif data == b"\x18":
+                self.waiting.clear()
+            elif data in (b"!", b"~"):
+                if data == b"~":
+                    self.delay = False
+                    for reply in self.waiting:
+                        self.emit(reply)
+                    self.waiting.clear()
+            else:
+                line = data.decode().strip()
+                if line == "$$":
+                    self.emit(b"$0=3\n$20=0\n$100=80.000\nok\n")
+                elif line == "G92 X0 Y0":
+                    self.wco = (self.x, self.y, 0)
+                    self.emit(b"ok\n")
+                elif line == self.error_for:
+                    self.emit(b"error:20\n")
+                elif self.delay and line.startswith("G1 "):
+                    self.waiting.append(b"ok\n")
+                else:
+                    self.emit(b"ok\n")
+            return len(data)
+
+    def read(self, size: int) -> bytes:
+        with self.lock:
+            result = bytes(self.buffer[:size])
+            del self.buffer[:size]
+        if not result:
+            time.sleep(0.005)
+        return result
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture()
+def device(monkeypatch: pytest.MonkeyPatch) -> tuple[GrblDriver, FakeSerial]:
+    serial = FakeSerial()
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: serial)
+    driver = GrblDriver(timeout=0.3)
+    driver.connect("COM9")
+    yield driver, serial
+    driver.disconnect()
+
+
+def wait_job(driver: GrblDriver) -> dict:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        snap = driver.snapshot()
+        if snap["job"]["state"] in {"completed", "error", "stopped"}:
+            return snap
+        time.sleep(0.01)
+    pytest.fail("job timed out")
+
+
+def setup_origin(driver: GrblDriver) -> None:
+    driver.zero_here()
+    driver.configure(Bounds(), PenConfig(mode="servo", up=10, down=40), False)
+
+
+def test_status_parser_and_settings() -> None:
+    line = "<Idle|MPos:63.100,45.200,0.000|FS:0,0|Pn:XY>"
+    parsed = parse_status(line)
+    assert parsed["state"] == "Idle" and parsed["mpos"] == (63.1, 45.2, 0)
+    assert parsed["wpos"] is None and parsed["pins"] == "XY"
+    parsed = parse_status(line, (60, 40, 0))
+    assert parsed["wpos"] == pytest.approx((3.1, 5.2, 0))
+    assert parse_status("<Run|WPos:3,4,0|MPos:5,9,0|FS:3,0>")["wco"] == (2, 5, 0)
+    assert parse_settings(["$0=3", "$11=0.010", "$100=80.000", "ok"]) == {0: 3, 11: 0.01, 100: 80}
+    with pytest.raises(GrblError):
+        parse_status("<Idle|MPos:nan,0,0>")
+
+
+def test_connect_is_silent_zero_and_limits(device: tuple[GrblDriver, FakeSerial]) -> None:
+    driver, fake = device
+    assert fake.writes == []
+    assert driver.status()["status"]["wpos"] is None
+    with pytest.raises(GrblError, match="Рабочая позиция неизвестна"):
+        driver.jog(1, 0, 100)
+    setup_origin(driver)
+    assert b"G92 X0 Y0\n" in fake.writes
+    assert driver.status()["status"]["wpos"][:2] == pytest.approx((0, 0))
+    before = fake.writes[:]
+    with pytest.raises(GrblError, match="границами"):
+        driver.jog(-1, 0, 100)
+    assert not any(item.startswith(b"G1 ") for item in fake.writes[len(before) :])
+    driver.jog(5, 4, 200)
+    assert b"G1 X5 Y4 F200\n" in fake.writes
+    driver.return_to_zero()
+    assert b"G0 X0 Y0\n" in fake.writes
+
+
+def test_settings_explicit_and_pen_calibration(device: tuple[GrblDriver, FakeSerial]) -> None:
+    driver, fake = device
+    assert driver.read_settings() == {0: 3, 20: 0, 100: 80}
+    with pytest.raises(GrblError):
+        driver.write_setting(20, 9)
+    driver.write_setting(20, 1)
+    assert b"$20=1\n" in fake.writes  # only explicit user action
+    setup_origin(driver)
+    driver.set_pen(True)
+    driver.set_pen(False)
+    assert b"M3 S10\n" in fake.writes and b"M3 S40\n" in fake.writes
+    driver.configure(Bounds(), PenConfig(mode="z", up=2, down=-1), False)
+    driver.set_pen(True)
+    driver.set_pen(False)
+    assert b"G0 Z2\n" in fake.writes and b"G0 Z-1\n" in fake.writes
+    with pytest.raises(GrblError):
+        driver.home()
+
+
+def test_job_preflight_is_fail_closed() -> None:
+    pen = PenConfig(mode="servo", up=10, down=40)
+    assert validate_job(["G0 X20 Y30", "M3 S40", "G1 X30 F500", "M3 S10"], (0, 0), Bounds(), pen)
+    for line in [
+        "G91",
+        "G20",
+        "G2 X1 Y1 I2 J3",
+        "G0 X999",
+        "G92 X0",
+        "$20=1",
+        "G0 X1\nM3 S40",
+        "M3 S999",
+        "G1 Z-50",
+        "G1 X1 F99999",
+    ]:
+        with pytest.raises(GrblError):
+            validate_job([line], (0, 0), Bounds(), pen)
+
+
+def test_stream_acks_return_pen_up_and_error_stops(device: tuple[GrblDriver, FakeSerial]) -> None:
+    driver, fake = device
+    setup_origin(driver)
+    driver.start_stream(["G0 X5 Y5", "M3 S40", "G1 X10 Y10 F500", "M3 S10"])
+    snap = wait_job(driver)
+    assert snap["job"]["state"] == "completed" and snap["job"]["acked"] == 4
+    assert fake.writes[-2:] == [b"G0 X0 Y0\n", b"?"]
+    assert fake.writes[-4] == b"M3 S10\n"  # raise before returning to origin
+    fake.error_for = "G1 X20 Y20"
+    driver.start_stream(["G1 X20 Y20", "G1 X30 Y30"])
+    snap = wait_job(driver)
+    assert snap["job"]["state"] == "error" and "error:20" in snap["job"]["error"]
+    assert fake.writes[-1] == b"\x18" and snap["desynced"]
+
+
+def test_pause_resume_stop_no_auto_return(device: tuple[GrblDriver, FakeSerial]) -> None:
+    driver, fake = device
+    setup_origin(driver)
+    fake.delay = True
+    driver.start_stream([f"G1 X{i} Y1" for i in range(1, 20)])
+    deadline = time.monotonic() + 1
+    while len(fake.waiting) < 4 and time.monotonic() < deadline:
+        time.sleep(0.005)
+    driver.pause()
+    assert fake.writes[-1] == b"!"
+    count = len([x for x in fake.writes if x.startswith(b"G1 ")])
+    time.sleep(0.05)
+    assert len([x for x in fake.writes if x.startswith(b"G1 ")]) == count
+    driver.resume()
+    assert wait_job(driver)["job"]["state"] == "completed"
+    fake.delay = True
+    driver.start_stream([f"G1 X{i} Y1" for i in range(1, 20)])
+    deadline = time.monotonic() + 1
+    while len(fake.waiting) < 4 and time.monotonic() < deadline:
+        time.sleep(0.005)
+    before = len(fake.writes)
+    driver.stop()
+    assert wait_job(driver)["job"]["state"] == "stopped"
+    assert b"\x18" in fake.writes[before:]
+    assert b"G0 X0 Y0\n" not in fake.writes[before:]
+
+
+def test_windows_bluetooth_socket_mock(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeSocket:
+        def __init__(self, *args: object) -> None:
+            self.args, self.address, self.sent = args, None, []
+
+        def settimeout(self, value: float) -> None:
+            pass
+
+        def connect(self, address: object) -> None:
+            self.address = address
+
+        def sendall(self, data: bytes) -> None:
+            self.sent.append(data)
+
+        def recv(self, size: int) -> bytes:
+            raise TimeoutError
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(socket, "AF_BLUETOOTH", 32, raising=False)
+    monkeypatch.setattr(socket, "BTPROTO_RFCOMM", 3, raising=False)
+    monkeypatch.setattr(socket, "socket", FakeSocket)
+    driver = GrblDriver()
+    driver.connect("AA:BB:CC:DD:EE:FF", transport="bluetooth", channel=1)
+    assert driver.device.sock.address == ("AA:BB:CC:DD:EE:FF", 1)
+    assert driver.device.sock.sent == []
+    driver.disconnect()
+
+
+def test_api_requires_user_confirmation(client: TestClient) -> None:
+    response = client.post("/api/plotter/connect", json={"port": "COM9"})
+    assert response.status_code == 400 and "перо поднято" in response.json()["detail"]
+    assert client.post("/api/plotter/run", json={"lines": ["G0 X0 Y0"]}).status_code == 400

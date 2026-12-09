@@ -60,6 +60,10 @@ class PenConfig:
             self.z_min <= self.up <= self.z_max and self.z_min <= self.down <= self.z_max
         ):
             raise GrblError("Калибровка пера выходит за пределы оси Z")
+        if self.mode in {"servo", "z"} and self.up_command != "m5" and self.up == self.down:
+            raise GrblError("Значения подъёма и опускания пера должны различаться")
+        if self.mode == "z" and self.up == self.down:
+            raise GrblError("Значения подъёма и опускания пера должны различаться")
 
     def command(self, up: bool) -> str:
         self.validate()
@@ -326,8 +330,10 @@ class GrblDriver:
                 self._desynced = True
                 raise GrblError(f"Ошибка передачи: {exc}") from exc
 
-    def _line(self, deadline: float) -> str:
-        while time.monotonic() < deadline:
+    def _line(self, deadline: float, *, pause_aware: bool = False) -> str:
+        while time.monotonic() < deadline or (pause_aware and self._paused.is_set()):
+            if pause_aware and self._paused.is_set():
+                deadline = time.monotonic() + self.timeout
             if self._abort.is_set() and self._running:
                 raise GrblError("Задание остановлено")
             if b"\n" in self._rx:
@@ -356,6 +362,11 @@ class GrblDriver:
                 self._status = status
                 self._wco = status["wco"]
             return "status"
+        if line.lower().startswith("grbl "):
+            self._wco = None
+            self._status = None
+            self._desynced = True
+            raise GrblError("Контроллер перезапустился; переподключите плоттер и установите ноль")
         if line.upper().startswith("ALARM"):
             self._wco = None
             self._desynced = True
@@ -591,7 +602,7 @@ class GrblDriver:
                     if time.monotonic() - last_poll > 0.5:
                         self._write(b"?", job=True)
                         last_poll = time.monotonic()
-                    line = self._line(time.monotonic() + (120 if self._paused.is_set() else self.timeout))
+                    line = self._line(time.monotonic() + self.timeout, pause_aware=True)
                     kind = self._handle(line)
                     if kind == "ok":
                         if not pending:
@@ -608,7 +619,7 @@ class GrblDriver:
                 self._wait_idle(job=True)
                 with self._state_lock:
                     self._job["state"] = "completed"
-        except (GrblError, OSError, serial.SerialException) as exc:
+        except Exception as exc:  # noqa: BLE001 - any worker failure must stop queued motion
             # A buffer can already contain motion when an error arrives. Stop it, never return home.
             with self._write_lock:
                 if not self._abort.is_set() and self.device is not None:
@@ -631,6 +642,10 @@ class GrblDriver:
         deadline = time.monotonic() + 600
         while time.monotonic() < deadline:
             status = self._status_locked()
+            if self._paused.is_set():
+                deadline = time.monotonic() + 600
+                time.sleep(0.1)
+                continue
             if status["state"].lower() == "idle":
                 self._idle_xy(status)
                 return
