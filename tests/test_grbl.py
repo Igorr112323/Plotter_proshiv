@@ -505,14 +505,17 @@ def test_sheet_wizard_captures_only_idle_machine_positions_and_persists(
             ).status_code
             == 409
         )
-        for corner, x, y in (("br", 222, 6), ("bl", 12, 6), ("tl", 12, 303), ("tr", 180, 303)):
+        for corner, x, y in (("bl", 12, 6), ("br", 222, 6), ("tl", 12, 303), ("tr", 180, 303)):
             fake.x, fake.y = x, y
             before = len(fake.writes)
             response = client.post(
                 "/api/plotter/sheet/capture", json={"corner": corner, "pen_manually_raised": True}
             )
             assert response.status_code == 200
-            assert fake.writes[before:] == [b"?"]  # capturing never changes the machine
+            if corner == "bl":
+                assert fake.writes[before:] == [b"?", b"?", b"G21\n", b"G92 X0 Y0\n", b"?"]
+            else:
+                assert fake.writes[before:] == [b"?"]  # other corners are read-only
         assert response.json()["draft"]["errors"]
         assert client.post("/api/plotter/sheet/finish").status_code == 409
         fake.x = 222
@@ -626,16 +629,18 @@ def test_sheet_capture_uses_status_field_selected_by_10(device: tuple[GrblDriver
     wizard = SheetWizard()
     wizard.start(driver, 210, 297)
     with pytest.raises(GrblError, match="WCO"):
-        wizard.capture(driver, "br")
+        wizard.capture(driver, "bl")
     fake.wco = (10, 20, 0)
-    for corner, x, y in (("br", 222, 26), ("bl", 12, 26), ("tl", 12, 323), ("tr", 222, 323)):
+    for corner, x, y in (("bl", 12, 26), ("br", 222, 26), ("tl", 12, 323), ("tr", 222, 323)):
         fake.x, fake.y = x, y
         wizard.capture(driver, corner)
     result = wizard.finish(driver)
     assert result["saved"]["coordinateFrame"] == "WPos"
-    assert result["saved"]["workOffsetXY"] == {"x": 10, "y": 20}
-    assert result["saved"]["corners"]["br"] == {"x": 212, "y": 6}
-    assert result["saved"]["corners"]["bl"] == {"x": 2, "y": 6}
+    assert result["saved"]["workOffsetXY"] == {"x": 12, "y": 26}
+    assert result["saved"]["machineOriginBL"] == {"x": 12, "y": 26}
+    assert result["saved"]["corners"]["br"] == {"x": 210, "y": 0}
+    assert result["saved"]["corners"]["bl"] == {"x": 0, "y": 0}
+    assert result["saved"]["offsetsFromBL"]["tl"] == {"x": 0, "y": 297}
 
 
 def test_sheet_capture_rejects_changed_work_offset_or_report_mode(
@@ -649,15 +654,15 @@ def test_sheet_capture_rejects_changed_work_offset_or_report_mode(
     driver.read_settings()
     wizard = SheetWizard()
     wizard.start(driver, 210, 297)
-    wizard.capture(driver, "br")
+    wizard.capture(driver, "bl")
     fake.wco = (11, 20, 0)
     with pytest.raises(GrblError, match="WCO изменились"):
-        wizard.capture(driver, "bl")
-    assert "bl" not in wizard.state(driver)["draft"]["corners"]
+        wizard.capture(driver, "br")
+    assert "br" not in wizard.state(driver)["draft"]["corners"]
     fake.report_mask = 1
     driver.read_settings()
     with pytest.raises(GrblError, match="Система координат"):
-        wizard.capture(driver, "bl")
+        wizard.capture(driver, "br")
 
 
 def test_sheet_capture_requires_matching_report_field(device: tuple[GrblDriver, FakeSerial]) -> None:
@@ -669,7 +674,7 @@ def test_sheet_capture_requires_matching_report_field(device: tuple[GrblDriver, 
     wizard.start(driver, 210, 297)
     fake.report_mask = 0
     with pytest.raises(GrblError, match="поле MPos отсутствует"):
-        wizard.capture(driver, "br")
+        wizard.capture(driver, "bl")
 
 
 def test_sheet_jog_preflight_and_exact_safe_sequence(device: tuple[GrblDriver, FakeSerial]) -> None:
@@ -689,7 +694,7 @@ def test_sheet_jog_preflight_and_exact_safe_sequence(device: tuple[GrblDriver, F
     assert z < inc < move < absolute
     assert b"?" in sent[z + 1 : inc] and b"?" in sent[absolute + 1 :]
     assert all(b"M3" not in line and b"M5" not in line for line in sent)
-    wizard.capture(driver, "br")
+    wizard.capture(driver, "bl")
     before = len(fake.writes)
     wizard.jog(driver, -10, 0)
     assert b"G1 X-10 Y0 F1000\n" in fake.writes[before:]

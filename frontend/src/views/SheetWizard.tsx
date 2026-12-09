@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api, type SheetCorner, type SheetState } from '../lib/api';
 
-const order: SheetCorner[] = ['br', 'bl', 'tl', 'tr'];
-const directions = ['правому нижнему', 'левому нижнему', 'левому верхнему', 'правому верхнему'];
+const order: SheetCorner[] = ['bl', 'br', 'tl', 'tr'];
+const directions = ['левому нижнему', 'правому нижнему', 'левому верхнему', 'правому верхнему'];
 const coords: Record<SheetCorner, [number, number]> = {br:[190, 277], bl:[20,277], tl:[20,20], tr:[190,20]};
 const button = 'rounded-lg border border-hairline bg-surface px-3 py-2 text-sm hover:bg-app disabled:opacity-40';
 
@@ -38,7 +38,7 @@ export function SheetWizard({connected, ready, penCalibrated, onJogDone}: {conne
       {!penCalibrated && <p className="text-xs text-warning">Для перемещения сначала выполните калибровку пера Z0/Z5.</p>}
       <label className="block text-xs">Шаг, мм <select className="rounded border border-hairline p-1" value={step} onChange={e => setStep(Number(e.target.value))}><option value={0.1}>0.1</option><option value={1}>1</option><option value={10}>10</option></select></label>
       <div className="flex gap-2">{([['↑',0,step],['↓',0,-step],['←',-step,0],['→',step,0]] as const).map(([v,x,y]) => <button className={button} key={v} disabled={!validDraft || !ready || !penCalibrated || busy} title={!penCalibrated ? 'Сначала калибруйте перо' : 'Перемещение в пределах проверенных границ'} aria-label={`Перемещение ${v}`} onClick={() => void run(async () => { const result = await api.plotterSheetJog(x,y); await onJogDone?.(); return result; })}>{v}</button>)}</div>
-      {current && <button className={`${button} w-full`} disabled={!validDraft || busy} onClick={() => {if (window.confirm('Подтвердите: перо поднято вручную и находится у нужного угла.')) void run(async () => {const result = await api.plotterSheetCapture(current); setChosen(null); return result;});}}>Запомнить угол</button>}
+      {current && <button className={`${button} w-full`} disabled={!validDraft || busy} onClick={() => {if (window.confirm(current === 'bl' ? 'Перо поднято и находится у левого нижнего угла? Команда G92 установит здесь рабочий ноль XY.' : 'Подтвердите: перо поднято и находится у нужного угла.')) void run(async () => {const result = await api.plotterSheetCapture(current); setChosen(null); return result;});}}>{current === 'bl' ? 'Это левый нижний угол' : 'Запомнить угол'}</button>}
       <div className="flex flex-wrap gap-2">{order.filter(c => !!draft.corners[c]).map(c => <button key={c} className={button} disabled={!validDraft || busy} onClick={() => setChosen(c)}>Перезаписать {c.toUpperCase()}</button>)}</div>
       {draft.errors.map(e => <p key={e} className="text-xs text-warning">{e}</p>)}
       {!next && <button className={button} disabled={!validDraft || !!draft.errors.length || busy} onClick={() => void run(api.plotterSheetFinish)}>Сохранить</button>}

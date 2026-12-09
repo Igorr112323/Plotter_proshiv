@@ -51,6 +51,7 @@ class SheetWizard:
                 "errors": [],
                 "frame": None,
                 "work_offset_xy": None,
+                "machine_origin_bl": None,
             }
             return self.state(driver)
 
@@ -66,7 +67,30 @@ class SheetWizard:
             next_corner = next((name for name in CORNER_ORDER if name not in points), None)
             if corner not in CORNER_ORDER or (corner not in points and corner != next_corner):
                 raise GrblError("Отмечайте углы по порядку или перезапишите уже отмеченный угол")
-            x, y, frame, offset = driver.capture_report_xy()
+            if corner == "bl":
+                if len(points) > 1:
+                    raise GrblError(
+                        "Для повторной отметки BL начните калибровку заново: остальные углы зависят от нуля"
+                    )
+                x0, y0, frame0, offset0 = driver.capture_report_xy()
+                if frame0 == "WPos":
+                    assert offset0 is not None
+                    machine_origin = (x0 + offset0[0], y0 + offset0[1])
+                else:
+                    machine_origin = (x0, y0)
+                driver.zero_here()
+                x, y, frame, offset = driver.capture_report_xy()
+                if frame != frame0 or (frame == "WPos" and (abs(x) > 0.02 or abs(y) > 0.02)):
+                    raise GrblError(
+                        "Ноль BL не подтверждён состоянием контроллера: начните калибровку заново"
+                    )
+                actual = (x + offset[0], y + offset[1]) if frame == "WPos" and offset else (x, y)
+                if abs(actual[0] - machine_origin[0]) > 0.02 or abs(actual[1] - machine_origin[1]) > 0.02:
+                    raise GrblError("Позиция изменилась во время установки BL: начните калибровку заново")
+                self._draft["machine_origin_bl"] = machine_origin
+                self._draft["frame"], self._draft["work_offset_xy"] = frame, offset
+            else:
+                x, y, frame, offset = driver.capture_report_xy()
             old_frame, old_offset = self._draft["frame"], self._draft["work_offset_xy"]
             if old_frame is not None and (frame != old_frame or offset != old_offset):
                 raise GrblError("Система координат или WCO изменились: начните калибровку заново")
@@ -104,11 +128,22 @@ class SheetWizard:
             if self._draft["errors"]:
                 raise GrblError("Исправьте ошибки геометрии листа перед сохранением")
             try:
+                origin = self._draft["corners"]["bl"]
+                offsets = Corners.model_validate(
+                    {
+                        name: {"x": point["x"] - origin["x"], "y": point["y"] - origin["y"]}
+                        for name, point in self._draft["corners"].items()
+                    }
+                )
                 result = SheetCalibration(
                     sheetWidthMm=self._draft["width"],
                     sheetHeightMm=self._draft["height"],
                     corners=Corners.model_validate(self._draft["corners"]),
                     coordinateFrame=self._draft["frame"],
+                    offsetsFromBL=offsets,
+                    machineOriginBL=MachinePoint(
+                        x=self._draft["machine_origin_bl"][0], y=self._draft["machine_origin_bl"][1]
+                    ),
                     workOffsetXY=MachinePoint(
                         x=self._draft["work_offset_xy"][0], y=self._draft["work_offset_xy"][1]
                     )

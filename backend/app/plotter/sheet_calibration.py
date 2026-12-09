@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationError,
 from backend.app.core.config import get_settings
 
 CornerName = Literal["br", "bl", "tl", "tr"]
-CORNER_ORDER: tuple[CornerName, ...] = ("br", "bl", "tl", "tr")
+CORNER_ORDER: tuple[CornerName, ...] = ("bl", "br", "tl", "tr")
 
 
 class MachinePoint(BaseModel):
@@ -70,6 +70,8 @@ class SheetCalibration(BaseModel):
     corners: Corners
     coordinateFrame: Literal["MPos", "WPos"] = "MPos"
     workOffsetXY: MachinePoint | None = None
+    machineOriginBL: MachinePoint | None = None
+    offsetsFromBL: Corners | None = None
     penUpZ: FiniteFloat = Field(default=0, ge=-1000, le=1000)
     penDownZ: FiniteFloat = Field(default=5, ge=-1000, le=1000)
     createdAt: datetime
@@ -79,6 +81,15 @@ class SheetCalibration(BaseModel):
     def validate_calibration(self) -> SheetCalibration:
         if self.coordinateFrame == "WPos" and self.workOffsetXY is None:
             raise ValueError("Для WPos нужно известное смещение WCO")
+        if self.offsetsFromBL is not None:
+            for name in CORNER_ORDER:
+                p = getattr(self.corners, name)
+                off = getattr(self.offsetsFromBL, name)
+                if not (
+                    math.isclose(off.x, p.x - self.corners.bl.x, abs_tol=1e-6)
+                    and math.isclose(off.y, p.y - self.corners.bl.y, abs_tol=1e-6)
+                ):
+                    raise ValueError("Смещения углов не соответствуют сохранённым координатам")
         errors = geometry_issues(self.corners, self.sheetWidthMm, self.sheetHeightMm)
         if errors:
             raise ValueError("; ".join(errors))

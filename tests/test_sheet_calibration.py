@@ -38,7 +38,7 @@ def rotated(angle: float = 0, *, mirrored: bool = False) -> SheetCalibration:
 
 
 def test_corner_order_and_bilinear_rotated_mirrored() -> None:
-    assert CORNER_ORDER == ("br", "bl", "tl", "tr")
+    assert CORNER_ORDER == ("bl", "br", "tl", "tr")
     for angle in (0, 5, 10, -10):
         for mirrored in (False, True):
             c = rotated(angle, mirrored=mirrored)

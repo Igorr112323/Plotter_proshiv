@@ -8,16 +8,16 @@ const draft = {width:210,height:297,port:'COM9',corners:{},errors:[],session_val
 describe('Мастер листа', () => {
   beforeEach(() => { vi.clearAllMocks(); mock.plotterSheet.mockResolvedValue({saved:null,draft:null}); mock.plotterSheetStart.mockResolvedValue({saved:null,draft}); vi.spyOn(window,'confirm').mockReturnValue(true); });
   it('показывает порядок углов и не разрешает непроверенное движение', async () => {
-    mock.plotterSheetCapture.mockResolvedValue({saved:null,draft:{...draft,corners:{br:{x:210,y:0}}}});
+    mock.plotterSheetCapture.mockResolvedValue({saved:null,draft:{...draft,corners:{bl:{x:0,y:0}}}});
     render(<SheetWizard connected ready penCalibrated={false} />);
     fireEvent.click(await screen.findByRole('button',{name:'Калибровать лист'}));
-    await screen.findByText('Подведите перо к правому нижнему углу листа');
+    await screen.findByText('Подведите перо к левому нижнему углу листа');
     expect(screen.getByText('Угол 1 из 4')).toBeInTheDocument();
     expect(screen.getByRole('button',{name:'Перемещение →'})).toBeDisabled();
-    fireEvent.click(screen.getByRole('button',{name:'Запомнить угол'}));
-    await waitFor(() => expect(mock.plotterSheetCapture).toHaveBeenCalledWith('br'));
-    expect(await screen.findByText('Подведите перо к левому нижнему углу листа')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button',{name:'Перезаписать BR'}));
+    fireEvent.click(screen.getByRole('button',{name:'Это левый нижний угол'}));
+    await waitFor(() => expect(mock.plotterSheetCapture).toHaveBeenCalledWith('bl'));
+    expect(await screen.findByText('Подведите перо к правому нижнему углу листа')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Перезаписать BL'}));
     expect(screen.getByText('Угол 1 из 4')).toBeInTheDocument();
   });
   it('отправляет выбранный относительный шаг, если перо калибровано', async () => {
@@ -33,6 +33,6 @@ describe('Мастер листа', () => {
     mock.plotterSheet.mockResolvedValue({saved:null,draft:{...draft,session_valid:false}});
     render(<SheetWizard connected ready penCalibrated={false} />);
     expect(await screen.findByText('Подключение изменилось. Начните калибровку заново.')).toBeInTheDocument();
-    expect(screen.getByRole('button',{name:'Запомнить угол'})).toBeDisabled();
+    expect(screen.getByRole('button',{name:'Это левый нижний угол'})).toBeDisabled();
   });
 });
