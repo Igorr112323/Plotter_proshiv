@@ -68,6 +68,8 @@ class SheetCalibration(BaseModel):
     sheetWidthMm: FiniteFloat = Field(gt=0, le=1000)
     sheetHeightMm: FiniteFloat = Field(gt=0, le=1000)
     corners: Corners
+    coordinateFrame: Literal["MPos", "WPos"] = "MPos"
+    workOffsetXY: MachinePoint | None = None
     penUpZ: FiniteFloat = Field(default=0, ge=-1000, le=1000)
     penDownZ: FiniteFloat = Field(default=5, ge=-1000, le=1000)
     createdAt: datetime
@@ -75,6 +77,8 @@ class SheetCalibration(BaseModel):
 
     @model_validator(mode="after")
     def validate_calibration(self) -> SheetCalibration:
+        if self.coordinateFrame == "WPos" and self.workOffsetXY is None:
+            raise ValueError("Для WPos нужно известное смещение WCO")
         errors = geometry_issues(self.corners, self.sheetWidthMm, self.sheetHeightMm)
         if errors:
             raise ValueError("; ".join(errors))

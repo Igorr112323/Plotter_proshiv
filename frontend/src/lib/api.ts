@@ -104,6 +104,7 @@ export const api = {
   plotterSheetPreview: (editor: EditorDocument) => request<{page_id: string; strokes: number[][][]; work_offsets: number[][][] | null}>('/api/plotter/sheet/preview', {method:'POST', body:JSON.stringify({editor})}),
   plotterSheet: () => request<SheetState>('/api/plotter/sheet'),
   plotterSheetStart: () => request<SheetState>('/api/plotter/sheet/start', {method:'POST', body:JSON.stringify({width:210, height:297})}),
+  plotterSheetJog: (x: number, y: number) => request<SheetState>('/api/plotter/sheet/jog', {method:'POST', body:JSON.stringify({x,y})}),
   plotterSheetCapture: (corner: SheetCorner) => request<SheetState>('/api/plotter/sheet/capture', {method:'POST', body:JSON.stringify({corner, pen_manually_raised:true})}),
   plotterSheetFinish: () => request<SheetState>('/api/plotter/sheet/finish', {method:'POST'}),
   plotterSheetReset: () => request<SheetState>('/api/plotter/sheet/reset', {method:'POST', body:JSON.stringify({confirmed:true})}),

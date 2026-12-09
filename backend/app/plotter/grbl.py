@@ -600,6 +600,103 @@ class GrblDriver:
                 raise GrblError("Для отметки угла нужны состояние Idle и машинные координаты")
             return float(status["mpos"][0]), float(status["mpos"][1])
 
+    def capture_report_xy(self) -> tuple[float, float, str, tuple[float, float] | None]:
+        """Capture the field selected by $10; WPos requires known XY work offsets."""
+        with self._io:
+            self._check_ready()
+            self._require_report_mm()
+            report = self._settings.get(10)
+            if report is None or not report.is_integer() or report < 0:
+                raise GrblError("Неизвестен $10: прочитайте настройки $$")
+            frame = "MPos" if int(report) & 1 else "WPos"
+            status = self._status_locked()
+            if status["state"].lower() != "idle":
+                raise GrblError("Для отметки угла нужно состояние Idle")
+            # The selected field must really be present, not reconstructed from a cache.
+            if not re.search(rf"(?:<|\|){frame}:", self._last_status_line):
+                raise GrblError(f"$10 указывает {frame}, но поле {frame} отсутствует в ответе ?")
+            position = status[frame.lower()]
+            if position is None or position[0] is None or position[1] is None:
+                raise GrblError(f"Нет координат {frame}")
+            offset = status.get("wco")
+            if frame == "WPos":
+                if not offset or offset[0] is None or offset[1] is None:
+                    raise GrblError("Для WPos нужно известное смещение WCO X/Y; дождитесь его в статусе")
+                xy_offset = (float(offset[0]), float(offset[1]))
+            else:
+                xy_offset = None
+            return float(position[0]), float(position[1]), frame, xy_offset
+
+    def sheet_relative_jog(
+        self,
+        dx: float,
+        dy: float,
+        corners: list[tuple[float, float]],
+        frame: str | None,
+        offset: tuple[float, float] | None,
+    ) -> None:
+        """A single relative XY move. Uncalibrated data or ambiguous frames fail closed."""
+        if (dx == 0) == (dy == 0) or max(abs(dx), abs(dy)) not in (0.1, 1, 10):
+            raise GrblError("Выберите направление и шаг 0.1, 1 или 10 мм")
+        with self._io:
+            self._check_ready()
+            self._require_report_mm()
+            if not self.calibrated:
+                raise GrblError("Перед перемещением пройдите калибровку пера Z0/Z5")
+            if any(self._settings.get(n) != 300 for n in (130, 131, 132)):
+                raise GrblError("Для движения нужно подтвердить в $$ значения $130, $131, $132 = 300")
+            if any(
+                self._settings.get(n, 0) < required for n, required in ((110, 1000), (111, 1000), (112, 8000))
+            ):
+                raise GrblError("Для движения нужны $110/$111 ≥ 1000 и $112 ≥ 8000 в $$")
+
+            def target() -> None:
+                x, y, current_frame, current_offset = self.capture_report_xy()
+                if corners and (current_frame != frame or current_offset != offset):
+                    raise GrblError("Система координат или WCO изменились: начните калибровку заново")
+                if current_frame == "WPos":
+                    assert current_offset is not None
+                    machine_x, machine_y = x + current_offset[0], y + current_offset[1]
+                else:
+                    machine_x, machine_y = x, y
+                tx, ty = x + dx, y + dy
+                if not (
+                    0 <= machine_x <= 300
+                    and 0 <= machine_y <= 300
+                    and 0 <= machine_x + dx <= 300
+                    and 0 <= machine_y + dy <= 300
+                ):
+                    raise GrblError("Текущая или целевая машинная позиция вне [0, 300] мм")
+                if corners and not (
+                    min(p[0] for p in corners) - 5 <= tx <= max(p[0] for p in corners) + 5
+                    and min(p[1] for p in corners) - 5 <= ty <= max(p[1] for p in corners) + 5
+                ):
+                    raise GrblError(
+                        "Цель вне прямоугольника отмеченных углов с запасом 5 мм; "
+                        "с одним углом это ограничивает перемещение и мешает отметить остальные углы"
+                    )
+                self._require_clear_limits(self._status or {}, "XYZ")
+
+            target()
+            self.set_pen(True)  # awaits Idle: ok is only an acknowledgement
+            target()  # position and frame can have changed while lifting
+            self._exchange("G91")
+            try:
+                self._exchange(f"G1 X{_fmt(dx)} Y{_fmt(dy)} F1000")
+            except GrblError:
+                if not self._desynced and not self._abort.is_set():
+                    try:
+                        self._exchange("G90")
+                    except GrblError:
+                        self._desynced = True
+                raise
+            try:
+                self._exchange("G90")
+                self._wait_idle(job=False)
+            except GrblError:
+                self._desynced = True
+                raise
+
     def zero_here(self) -> None:
         with self._io:
             self._check_ready()

@@ -28,6 +28,7 @@ class FakeSerial:
         self.wco: tuple[float, float, float] | None = None
         self.pins = ""
         self.hard_limits = 0
+        self.report_mask = 1
         self.delay = False
         self.waiting: list[bytes] = []
         self.error_for = ""
@@ -41,9 +42,11 @@ class FakeSerial:
             self.writes.append(data)
             if data == b"?":
                 wco = "" if self.wco is None else f"|WCO:{self.wco[0]},{self.wco[1]},0"
-                self.emit(
-                    f"<Idle|MPos:{self.x:.3f},{self.y:.3f},0.000|FS:0,0|Pn:{self.pins}{wco}>\n".encode()
-                )
+                field = "MPos" if self.report_mask & 1 else "WPos"
+                x, y = self.x, self.y
+                if field == "WPos" and self.wco is not None:
+                    x, y = x - self.wco[0], y - self.wco[1]
+                self.emit(f"<Idle|{field}:{x:.3f},{y:.3f},0.000|FS:0,0|Pn:{self.pins}{wco}>\n".encode())
             elif data == b"\x18":
                 self.waiting.clear()
             elif data in (b"!", b"~"):
@@ -56,7 +59,7 @@ class FakeSerial:
                 line = data.decode().strip()
                 if line == "$$":
                     self.emit(
-                        f"$0=3\n$13=0\n$20=0\n$21={self.hard_limits}\n$22=0\n$100=80.000\nok\n".encode()
+                        f"$0=3\n$10={self.report_mask}\n$13=0\n$20=0\n$21={self.hard_limits}\n$22=0\n$100=80.000\n$110=5000\n$111=5000\n$112=8000\n$130=300\n$131=300\n$132=300\nok\n".encode()
                     )
                 elif line == "G92 X0 Y0":
                     self.wco = (self.x, self.y, 0)
@@ -145,7 +148,16 @@ def test_connect_is_silent_zero_and_limits(device: tuple[GrblDriver, FakeSerial]
 
 def test_settings_explicit_and_pen_calibration(device: tuple[GrblDriver, FakeSerial]) -> None:
     driver, fake = device
-    assert driver.read_settings() == {0: 3, 13: 0, 20: 0, 21: 0, 22: 0, 100: 80}
+    settings = driver.read_settings()
+    assert {k: settings[k] for k in (0, 10, 13, 20, 21, 22, 100)} == {
+        0: 3,
+        10: 1,
+        13: 0,
+        20: 0,
+        21: 0,
+        22: 0,
+        100: 80,
+    }
     with pytest.raises(GrblError):
         driver.write_setting(20, 9)
     driver.write_setting(20, 1)
@@ -601,3 +613,101 @@ def test_legacy_routes_cannot_bypass_sheet_print_gate(
         assert fake.writes[before:] == []
     finally:
         driver.disconnect()
+
+
+def test_sheet_capture_uses_status_field_selected_by_10(device: tuple[GrblDriver, FakeSerial]) -> None:
+    from backend.app.plotter.sheet_wizard import SheetWizard
+
+    driver, fake = device
+    fake.report_mask = 0
+    driver.read_settings()
+    wizard = SheetWizard()
+    wizard.start(driver, 210, 297)
+    with pytest.raises(GrblError, match="WCO"):
+        wizard.capture(driver, "br")
+    fake.wco = (10, 20, 0)
+    for corner, x, y in (("br", 222, 26), ("bl", 12, 26), ("tl", 12, 323), ("tr", 222, 323)):
+        fake.x, fake.y = x, y
+        wizard.capture(driver, corner)
+    result = wizard.finish(driver)
+    assert result["saved"]["coordinateFrame"] == "WPos"
+    assert result["saved"]["workOffsetXY"] == {"x": 10, "y": 20}
+    assert result["saved"]["corners"]["br"] == {"x": 212, "y": 6}
+    assert result["saved"]["corners"]["bl"] == {"x": 2, "y": 6}
+
+
+def test_sheet_capture_rejects_changed_work_offset_or_report_mode(
+    device: tuple[GrblDriver, FakeSerial],
+) -> None:
+    from backend.app.plotter.sheet_wizard import SheetWizard
+
+    driver, fake = device
+    fake.report_mask = 0
+    fake.wco = (10, 20, 0)
+    driver.read_settings()
+    wizard = SheetWizard()
+    wizard.start(driver, 210, 297)
+    wizard.capture(driver, "br")
+    fake.wco = (11, 20, 0)
+    with pytest.raises(GrblError, match="WCO изменились"):
+        wizard.capture(driver, "bl")
+    assert "bl" not in wizard.state(driver)["draft"]["corners"]
+    fake.report_mask = 1
+    driver.read_settings()
+    with pytest.raises(GrblError, match="Система координат"):
+        wizard.capture(driver, "bl")
+
+
+def test_sheet_capture_requires_matching_report_field(device: tuple[GrblDriver, FakeSerial]) -> None:
+    from backend.app.plotter.sheet_wizard import SheetWizard
+
+    driver, fake = device
+    driver.read_settings()
+    wizard = SheetWizard()
+    wizard.start(driver, 210, 297)
+    fake.report_mask = 0
+    with pytest.raises(GrblError, match="поле MPos отсутствует"):
+        wizard.capture(driver, "br")
+
+
+def test_sheet_jog_preflight_and_exact_safe_sequence(device: tuple[GrblDriver, FakeSerial]) -> None:
+    from backend.app.plotter.sheet_wizard import SheetWizard
+
+    driver, fake = device
+    setup_origin(driver)
+    wizard = SheetWizard()
+    wizard.start(driver, 210, 297)
+    begin = len(fake.writes)
+    wizard.jog(driver, 1, 0)
+    sent = fake.writes[begin:]
+    z = sent.index(b"G1 Z0 F8000\n")
+    inc = sent.index(b"G91\n")
+    move = sent.index(b"G1 X1 Y0 F1000\n")
+    absolute = sent.index(b"G90\n", move)
+    assert z < inc < move < absolute
+    assert b"?" in sent[z + 1 : inc] and b"?" in sent[absolute + 1 :]
+    assert all(b"M3" not in line and b"M5" not in line for line in sent)
+    wizard.capture(driver, "br")
+    before = len(fake.writes)
+    with pytest.raises(GrblError, match="с одним углом"):
+        wizard.jog(driver, -10, 0)
+    assert not any(line.startswith((b"G1 ", b"G91")) for line in fake.writes[before:])
+    for dx, dy in ((0, 0), (1, 1), (2, 0)):
+        with pytest.raises(GrblError, match="шаг"):
+            wizard.jog(driver, dx, dy)
+    fake.x = 300
+    with pytest.raises(GrblError, match=r"\[0, 300\]"):
+        wizard.jog(driver, 1, 0)
+
+
+def test_sheet_jog_restores_absolute_mode_when_motion_rejected(device: tuple[GrblDriver, FakeSerial]) -> None:
+    from backend.app.plotter.sheet_wizard import SheetWizard
+
+    driver, fake = device
+    setup_origin(driver)
+    wizard = SheetWizard()
+    wizard.start(driver, 210, 297)
+    fake.error_for = "G1 X1 Y0 F1000"
+    with pytest.raises(GrblError, match="error:20"):
+        wizard.jog(driver, 1, 0)
+    assert fake.writes[-3:] == [b"G91\n", b"G1 X1 Y0 F1000\n", b"G90\n"]

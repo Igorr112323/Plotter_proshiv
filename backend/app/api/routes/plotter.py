@@ -254,6 +254,11 @@ class SheetCapture(BaseModel):
     pen_manually_raised: bool = False
 
 
+class SheetJog(BaseModel):
+    x: FiniteFloat = 0
+    y: FiniteFloat = 0
+
+
 class SheetReset(BaseModel):
     confirmed: bool = False
 
@@ -273,6 +278,11 @@ def sheet_capture(body: SheetCapture) -> dict:
     if not body.pen_manually_raised:
         raise HTTPException(status_code=400, detail="Подтвердите, что перо поднято вручную")
     return _call(sheet_wizard.capture, driver, body.corner)
+
+
+@router.post("/sheet/jog")
+def sheet_jog(body: SheetJog) -> dict:
+    return _call(sheet_wizard.jog, driver, body.x, body.y)
 
 
 @router.post("/sheet/finish")
