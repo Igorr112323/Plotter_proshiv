@@ -7,10 +7,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, FiniteFloat
 
+from backend.app.plotter.calibration import CalibrationWizard
 from backend.app.plotter.grbl import Bounds, GrblDriver, GrblError, PenConfig, list_serial_ports
 
 router = APIRouter(prefix="/plotter", tags=["plotter"])
 driver = GrblDriver()
+wizard = CalibrationWizard()
 
 
 def _call(function: Any, *args: Any, **kwargs: Any) -> Any:
@@ -74,6 +76,11 @@ def connect(body: ConnectRequest) -> dict[str, Any]:
     if not body.pen_raised_confirmed:
         raise HTTPException(status_code=400, detail="Убедитесь, что перо поднято, и подтвердите подключение")
     _call(driver.connect, body.port, body.baud, transport=body.transport, channel=body.channel)
+    try:
+        _call(wizard.restore, driver)
+    except HTTPException:
+        driver.disconnect()
+        raise
     return driver.snapshot()
 
 
@@ -173,3 +180,48 @@ def resume() -> dict[str, Any]:
 def stop() -> dict[str, Any]:
     _call(driver.stop)
     return driver.snapshot()
+
+
+class CalibrationStart(BaseModel):
+    initial: Literal["up", "down", "unknown"]
+
+
+class CalibrationTest(BaseModel):
+    index: int = Field(ge=0, le=14)
+    confirmed: bool = False
+
+
+class CalibrationObservation(BaseModel):
+    result: Literal["up", "down", "no_move"]
+
+
+class CalibrationFinish(BaseModel):
+    up: str
+    down: str
+
+
+@router.post("/calibration/start")
+def calibration_start(body: CalibrationStart) -> dict:
+    return _call(wizard.start, driver, body.initial)
+
+
+@router.post("/calibration/test")
+def calibration_test(body: CalibrationTest) -> dict:
+    if not body.confirmed:
+        raise HTTPException(status_code=400, detail="Подтвердите проверку команды: механизм может двигаться")
+    return _call(wizard.test, driver, body.index)
+
+
+@router.post("/calibration/observe")
+def calibration_observe(body: CalibrationObservation) -> dict:
+    return _call(wizard.observe, driver, body.result)
+
+
+@router.post("/calibration/skip")
+def calibration_skip() -> dict:
+    return _call(wizard.skip, driver)
+
+
+@router.post("/calibration/finish")
+def calibration_finish(body: CalibrationFinish) -> dict:
+    return _call(wizard.finish, driver, body.up, body.down)

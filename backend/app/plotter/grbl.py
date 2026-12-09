@@ -38,6 +38,25 @@ class Bounds:
             raise GrblError(f"Точка X{x:.3f} Y{y:.3f} за границами рабочей области")
 
 
+PEN_CANDIDATES = (
+    "M5",
+    "M3 S0",
+    "M3 S255",
+    "M3 S500",
+    "M3 S1000",
+    "M3 S2000",
+    "M4 S1000",
+    "M8",
+    "M9",
+    "G0 Z2",
+    "G0 Z-2",
+    "G0 Z5",
+    "G0 Z-5",
+    "G1 Z2 F100",
+    "G1 Z-2 F100",
+)
+
+
 @dataclass(frozen=True)
 class PenConfig:
     mode: str = "disabled"  # disabled, servo, z
@@ -46,9 +65,11 @@ class PenConfig:
     up_command: str = "m3"  # m3 or m5; m5 applies only to pen-up
     z_min: float = -10
     z_max: float = 10
+    custom_up: str = ""
+    custom_down: str = ""
 
     def validate(self) -> None:
-        if self.mode not in {"disabled", "servo", "z"} or self.up_command not in {"m3", "m5"}:
+        if self.mode not in {"disabled", "servo", "z", "custom"} or self.up_command not in {"m3", "m5"}:
             raise GrblError("Неверный режим пера")
         if not all(math.isfinite(v) for v in (self.up, self.down, self.z_min, self.z_max)):
             raise GrblError("Значения калибровки должны быть конечными")
@@ -64,11 +85,24 @@ class PenConfig:
             raise GrblError("Значения подъёма и опускания пера должны различаться")
         if self.mode == "z" and self.up == self.down:
             raise GrblError("Значения подъёма и опускания пера должны различаться")
+        if self.mode == "custom":
+            if (
+                self.custom_up not in PEN_CANDIDATES
+                or self.custom_down not in PEN_CANDIDATES
+                or self.custom_up == self.custom_down
+            ):
+                raise GrblError("Выберите разные проверенные команды подъёма и опускания")
+            for command in (self.custom_up, self.custom_down):
+                match = re.search(r"Z(-?\d+)", command)
+                if match and not self.z_min <= float(match[1]) <= self.z_max:
+                    raise GrblError("Команда пера выходит за пределы оси Z")
 
     def command(self, up: bool) -> str:
         self.validate()
         if self.mode == "disabled":
             raise GrblError("Сначала настройте механизм пера")
+        if self.mode == "custom":
+            return self.custom_up if up else self.custom_down
         if self.mode == "z":
             return f"G0 Z{_fmt(self.up if up else self.down)}"
         if up and self.up_command == "m5":
@@ -212,6 +246,9 @@ def validate_job(lines: list[str], start: tuple[float, float], bounds: Bounds, p
             or any(ch in line for ch in "\r\n()$!~?")
         ):
             raise GrblError(f"Недопустимая строка {index}")
+        if pen.mode == "custom" and line in (pen.command(True), pen.command(False)):
+            result.append(line)
+            continue
         compact = line.replace(" ", "")
         words = _WORDS.findall(compact)
         if not words or "".join(k + v for k, v in words) != compact:
@@ -271,9 +308,11 @@ class GrblDriver:
 
     def __init__(self, *, timeout: float = 3.0) -> None:
         self.device: Any = None
+        self.connection_key: str | None = None
         self.timeout = timeout
         self.bounds = Bounds()
         self.pen = PenConfig()
+        self.calibrated = False
         self.homing_enabled = False
         self.no_limit_switches = True
         self._settings: dict[int, float] = {}
@@ -305,12 +344,16 @@ class GrblDriver:
                     raise GrblError("Неизвестный транспорт")
             except (OSError, serial.SerialException) as exc:
                 raise GrblError(f"Не удалось открыть порт: {exc}") from exc
+            self.connection_key = (
+                f"{transport}:{port.strip()}:{channel if transport == 'bluetooth' else baud}"
+            )
             self._rx.clear()
             self._wco = None
             self._status = None
             self._desynced = False
             self._report_mm_verified = False
             self._settings = {}
+            self.calibrated = False
             self._abort.clear()
             self._paused.clear()
             self._job = {"state": "idle", "total": 0, "acked": 0, "error": None}
@@ -322,6 +365,7 @@ class GrblDriver:
             if self.device is not None:
                 self.device.close()
                 self.device = None
+            self.connection_key = None
             self._wco = None
             self._status = None
             self._rx.clear()
@@ -469,6 +513,7 @@ class GrblDriver:
                 "report_mm_verified": self._report_mm_verified,
                 "settings": dict(self._settings),
                 "no_limit_switches": self.no_limit_switches,
+                "pen_calibrated": self.calibrated,
             }
 
     @staticmethod
@@ -562,8 +607,11 @@ class GrblDriver:
         with self._io:
             if self._running:
                 raise GrblError("Нельзя менять профиль во время задания")
-            self.bounds, self.pen, self.homing_enabled = bounds, pen, homing_enabled
+            self.bounds, self.homing_enabled = bounds, homing_enabled
             self.no_limit_switches = no_limit_switches
+            # Applying old manual values must never silently bypass the wizard.
+            if not self.calibrated:
+                self.pen = pen
 
     def zero_here(self) -> None:
         with self._io:
@@ -607,17 +655,60 @@ class GrblDriver:
             self._exchange("G0 X0 Y0")
 
     def set_pen(self, up: bool) -> None:
+        if not self.calibrated:
+            raise GrblError("Сначала пройдите мастер калибровки пера")
         command = self.pen.command(up)
         with self._io:
             self._check_ready()
             self._require_report_mm()
             status = self._status_locked()
             self._idle_xy(status)
-            if self.pen.mode == "z":
+            if self.pen.mode == "z" or command.startswith("G"):
                 self._require_clear_limits(status, "Z")
+                if not status.get("wpos") or status["wpos"][2] is None:
+                    raise GrblError("Для движения пера по Z нужны рабочие координаты Z и WCO")
             self._exchange("G21")
             self._exchange("G90")
             self._exchange(command)
+
+    def try_pen_candidate(self, command: str) -> list[str]:
+        if command not in PEN_CANDIDATES:
+            raise GrblError("Неизвестный кандидат калибровки")
+        with self._io:
+            self._check_ready()
+            self._require_report_mm()
+            status = self._status_locked()
+            if status["state"].lower() != "idle":
+                raise GrblError("Калибровка доступна только в состоянии Idle")
+            if command.startswith("G"):
+                wpos = status.get("wpos")
+                if not wpos or wpos[2] is None:
+                    raise GrblError("Для проверки оси Z нужны достоверные рабочие координаты Z и WCO")
+                self._require_clear_limits(status, "Z")
+                match = re.search(r"Z(-?\d+)", command)
+                assert match is not None
+                target = float(match[1])
+                if not self.pen.z_min <= target <= self.pen.z_max:
+                    raise GrblError("Кандидат Z выходит за границы профиля")
+                self._exchange("G21")
+                self._exchange("G90")
+            return self._exchange(command)
+
+    def install_calibration(self, up: str, down: str) -> None:
+        with self._io:
+            self._check_ready()
+            calibrated = PenConfig(
+                mode="custom", custom_up=up, custom_down=down, z_min=self.pen.z_min, z_max=self.pen.z_max
+            )
+            calibrated.validate()
+            self.pen = calibrated
+            self.calibrated = True
+
+    def clear_calibration(self) -> None:
+        with self._io:
+            self._check_ready()
+            self.calibrated = False
+            self.pen = PenConfig(z_min=self.pen.z_min, z_max=self.pen.z_max)
 
     def home(self) -> None:
         if not self.homing_enabled:
@@ -645,9 +736,15 @@ class GrblDriver:
             status = self._status_locked()
             start = self._idle_xy(status)
             self._require_clear_limits(status)
+            if (
+                self.pen.mode == "custom"
+                and any(c.startswith("G") for c in (self.pen.custom_up, self.pen.custom_down))
+                and (not status.get("wpos") or status["wpos"][2] is None)
+            ):
+                raise GrblError("Для движения пера по Z нужны рабочие координаты Z и WCO")
             clean = validate_job(lines, start, self.bounds, self.pen)
-            if self.pen.mode == "disabled":
-                raise GrblError("Перед заданием настройте подъём пера")
+            if not self.calibrated or self.pen.mode == "disabled":
+                raise GrblError("Перед заданием пройдите мастер калибровки пера")
             self._paused.clear()
             with self._state_lock:
                 self._running = True
