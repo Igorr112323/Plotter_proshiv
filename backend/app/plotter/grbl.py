@@ -539,6 +539,9 @@ class GrblDriver:
                 "settings": dict(self._settings),
                 "no_limit_switches": self.no_limit_switches,
                 "pen_calibrated": self.calibrated,
+                "pen_commands": {"up": self.pen.command(True), "down": self.pen.command(False)}
+                if self.calibrated
+                else None,
             }
 
     @staticmethod
@@ -719,11 +722,17 @@ class GrblDriver:
                 self._exchange("G90")
             return self._exchange(command)
 
-    def install_calibration(self, up: str, down: str) -> None:
+    def install_calibration(
+        self, up: str, down: str, *, z_min: float | None = None, z_max: float | None = None
+    ) -> None:
         with self._io:
             self._check_ready()
             calibrated = PenConfig(
-                mode="custom", custom_up=up, custom_down=down, z_min=self.pen.z_min, z_max=self.pen.z_max
+                mode="custom",
+                custom_up=up,
+                custom_down=down,
+                z_min=self.pen.z_min if z_min is None else z_min,
+                z_max=self.pen.z_max if z_max is None else z_max,
             )
             calibrated.validate()
             self.pen = calibrated

@@ -6,6 +6,7 @@ import json
 import os
 import threading
 from pathlib import Path
+from typing import Any
 
 from backend.app.core.config import get_settings
 from backend.app.plotter.grbl import PEN_CANDIDATES, GrblDriver, GrblError, PenConfig
@@ -23,7 +24,7 @@ class CalibrationWizard:
     def _path(self) -> Path:
         return get_settings().data_dir / "plotter-calibrations.json"
 
-    def _load(self) -> dict[str, dict[str, str]]:
+    def _load(self) -> dict[str, dict[str, Any]]:
         path = self._path()
         if not path.exists():
             return {}
@@ -37,7 +38,7 @@ class CalibrationWizard:
                 "Не удалось прочитать файл калибровки; проверьте его или создайте заново"
             ) from exc
 
-    def _save(self, records: dict[str, dict[str, str]]) -> None:
+    def _save(self, records: dict[str, dict[str, Any]]) -> None:
         path = self._path()
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".tmp")
@@ -61,7 +62,11 @@ class CalibrationWizard:
                 or not isinstance(entry.get("down"), str)
             ):
                 raise GrblError("Сохранённая калибровка повреждена")
-            driver.install_calibration(entry["up"], entry["down"])
+            try:
+                z_min, z_max = float(entry.get("z_min", -10)), float(entry.get("z_max", 10))
+            except (TypeError, ValueError) as exc:
+                raise GrblError("Повреждены границы оси Z в калибровке") from exc
+            driver.install_calibration(entry["up"], entry["down"], z_min=z_min, z_max=z_max)
 
     def start(self, driver: GrblDriver, initial: str) -> dict:
         if initial not in {"up", "down", "unknown"}:
@@ -135,7 +140,12 @@ class CalibrationWizard:
                 mode="custom", custom_up=up, custom_down=down, z_min=driver.pen.z_min, z_max=driver.pen.z_max
             ).validate()
             records = self._load()
-            records[driver.connection_key or ""] = {"up": up, "down": down}
+            records[driver.connection_key or ""] = {
+                "up": up,
+                "down": down,
+                "z_min": driver.pen.z_min,
+                "z_max": driver.pen.z_max,
+            }
             self._save(records)
             driver.install_calibration(up, down)
             self.initial = None

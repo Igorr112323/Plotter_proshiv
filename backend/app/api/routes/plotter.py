@@ -200,6 +200,11 @@ class CalibrationFinish(BaseModel):
     down: str
 
 
+@router.get("/calibration")
+def calibration_state() -> dict:
+    return wizard.state()
+
+
 @router.post("/calibration/start")
 def calibration_start(body: CalibrationStart) -> dict:
     return _call(wizard.start, driver, body.initial)

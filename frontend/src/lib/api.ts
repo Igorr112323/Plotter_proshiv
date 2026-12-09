@@ -81,8 +81,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+export type CalibrationState = { initial: 'up' | 'down' | 'unknown' | null; next_index: number; pending: string | null; candidates: string[]; observations: {command: string; result: string}[] };
 export type PlotterSnapshot = {
-  connected: boolean; desynced: boolean; report_mm_verified: boolean;
+  connected: boolean; desynced: boolean; report_mm_verified: boolean; pen_calibrated: boolean; no_limit_switches: boolean; settings: Record<string, number>; pen_commands: {up: string; down: string} | null;
   status: { state: string; mpos: Array<number | null> | null; wpos: Array<number | null> | null; feed: number | null; spindle: number | null; pins: string } | null;
   job: { state: string; total: number; acked: number; error: string | null };
 };
@@ -95,6 +96,13 @@ export const api = {
   clonePhoto: (file: File, name: string, base: string) => { const body = new FormData(); body.append('file', file); body.append('name', name); body.append('base_pack_id', base); return request<{ profile: HandwritingProfile; preview_svg: string; warnings: string[] }>('/api/handwriting/clone-from-photo', { method: 'POST', body }); },
   selectPhotoReuse: (id: string) => request<{ explicit_reuse: boolean }>(`/api/handwriting/profiles/${encodeURIComponent(id)}/select-reuse`, { method: 'POST' }),
 
+  plotterCalibration: () => request<CalibrationState>('/api/plotter/calibration'),
+  plotterCalibrationStart: (initial: 'up' | 'down' | 'unknown') => request<CalibrationState>('/api/plotter/calibration/start', {method:'POST', body:JSON.stringify({initial})}),
+  plotterCalibrationTest: (index: number) => request<CalibrationState>('/api/plotter/calibration/test', {method:'POST', body:JSON.stringify({index, confirmed:true})}),
+  plotterCalibrationObserve: (result: 'up' | 'down' | 'no_move') => request<CalibrationState>('/api/plotter/calibration/observe', {method:'POST', body:JSON.stringify({result})}),
+  plotterCalibrationSkip: () => request<CalibrationState>('/api/plotter/calibration/skip', {method:'POST'}),
+  plotterCalibrationFinish: (up: string, down: string) => request<{calibrated: boolean}>('/api/plotter/calibration/finish', {method:'POST', body:JSON.stringify({up, down})}),
+  plotterTerminal: (command: string) => request<{lines: string[]}>('/api/plotter/terminal', {method:'POST', body:JSON.stringify({command})}),
   plotterPorts: () => request<{port: string; description: string}[]>('/api/plotter/ports'),
   plotterConnect: (body: { port: string; baud: number; transport: 'serial' | 'bluetooth'; channel: number; pen_raised_confirmed: boolean }) => request<PlotterSnapshot>('/api/plotter/connect', { method: 'POST', body: JSON.stringify(body) }),
   plotterDisconnect: () => request<PlotterSnapshot>('/api/plotter/disconnect', {method: 'POST'}),
