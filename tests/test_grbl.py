@@ -807,3 +807,47 @@ def test_sheet_jog_uses_wco_for_machine_bounds(device: tuple[GrblDriver, FakeSer
     assert not any(line.startswith(b"G1 ") for line in fake.writes[before:])
     wizard.jog(driver, -1, 0)
     assert b"G1 X-1 Y0 F1000\n" in fake.writes[before:]
+
+
+def test_rewrite_bl_rebases_wpos_and_preserves_raw_samples(device: tuple[GrblDriver, FakeSerial]) -> None:
+    from backend.app.plotter.sheet_wizard import SheetWizard
+
+    driver, fake = device
+    fake.report_mask = 0
+    fake.wco = (10, 20, 0)
+    driver.read_settings()
+    wizard = SheetWizard()
+    wizard.start(driver, 210, 297)
+    for corner, x, y in (("bl", 12, 2), ("br", 222, 2), ("tl", 12, 299), ("tr", 222, 299)):
+        fake.x, fake.y = x, y
+        wizard.capture(driver, corner)
+    fake.x, fake.y = 13, 3
+    draft = wizard.capture(driver, "bl")["draft"]
+    assert draft["corners"]["br"] == {"x": 209, "y": -1}
+    assert draft["raw_observations"]["br"]["point"] == {"x": 210, "y": 0}
+    assert draft["raw_observations"]["br"]["workOffsetXY"] == {"x": 12, "y": 2}
+    saved = wizard.finish(driver)["saved"]
+    assert saved["machineOriginBL"] == {"x": 13, "y": 3}
+    assert saved["offsetsFromBL"]["br"] == {"x": 209, "y": -1}
+    assert saved["rawObservations"]["br"]["point"] == {"x": 210, "y": 0}
+
+
+def test_failed_bl_zero_invalidates_draft(device: tuple[GrblDriver, FakeSerial]) -> None:
+    from backend.app.plotter.sheet_wizard import SheetWizard
+
+    driver, fake = device
+    driver.read_settings()
+    wizard = SheetWizard()
+    wizard.start(driver, 210, 297)
+    fake.error_for = "G92 X0 Y0"
+    # FakeSerial handles G92 first; use a simulated read failure instead.
+    original = driver.zero_here
+
+    def failed_zero() -> None:
+        original()
+        raise GrblError("ответ потерян")
+
+    driver.zero_here = failed_zero  # type: ignore[method-assign]
+    with pytest.raises(GrblError, match="ответ потерян"):
+        wizard.capture(driver, "bl")
+    assert wizard.state(driver)["draft"] is None

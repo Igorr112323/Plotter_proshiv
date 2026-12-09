@@ -94,6 +94,13 @@ def sheet_machine_fit(corners: Corners, frame: str, offset: MachinePoint | None)
     }
 
 
+class RawCornerRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    point: MachinePoint
+    coordinateFrame: Literal["MPos", "WPos"]
+    workOffsetXY: MachinePoint | None = None
+
+
 class SheetCalibration(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: Literal[1] = 1
@@ -104,6 +111,7 @@ class SheetCalibration(BaseModel):
     workOffsetXY: MachinePoint | None = None
     machineOriginBL: MachinePoint | None = None
     offsetsFromBL: Corners | None = None
+    rawObservations: dict[CornerName, RawCornerRecord] | None = None
     penUpZ: FiniteFloat = Field(default=0, ge=-1000, le=1000)
     penDownZ: FiniteFloat = Field(default=5, ge=-1000, le=1000)
     createdAt: datetime
