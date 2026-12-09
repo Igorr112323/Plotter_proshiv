@@ -138,6 +138,14 @@ export const api = {
     downloadBlob(blob, `${safeFilename(name, 'InkFlow-проект')}.inkflow`);
   },
 
+  async exportEditor(editor: EditorDocument, format: 'svg' | 'png' | 'pdf' | 'jsonl'): Promise<void> {
+    const response = await fetch(`/api/exports/editor/${format}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ editor, page: 0, include_guides: true }),
+    });
+    if (!response.ok) await parseError(response);
+    downloadBlob(await response.blob(), `inkflow-editor-1.${format}`);
+  },
   async exportPageSvg(pageIndex: number, includeSafeZone: boolean): Promise<void> {
     const params = new URLSearchParams({
       page: String(pageIndex),

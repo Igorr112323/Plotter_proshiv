@@ -7,10 +7,12 @@ from typing import Annotated
 import fitz
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
 from backend.app.core.config import content_disposition
 from backend.app.core.settings_store import get_settings_store
 from backend.app.models.common import CurrentDocuments
+from backend.app.models.editor import EditorDocument
 from backend.app.services.document_store import get_document_store
 from backend.app.services.handwriting.sheet_synthesis import build_active_handwriting_group
 
@@ -119,3 +121,77 @@ async def export_page_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": content_disposition(f"inkflow-page-{page + 1}.pdf")},
     )
+
+
+class EditorExportRequest(BaseModel):
+    editor: EditorDocument
+    page: int = Field(default=0, ge=0, le=49)
+    include_guides: bool = True
+
+
+@router.post("/editor/{format_name}")
+async def export_editor(format_name: str, request: EditorExportRequest) -> Response:
+    """Export editor-only A4 content from the current client document, not stale server state."""
+    import json
+    from html import escape
+
+    from fastapi import HTTPException
+
+    from backend.app.services.handwriting.editor_export import editor_page_strokes
+    from backend.app.services.handwriting.online_export import sample_from_strokes
+
+    if format_name not in {"svg", "png", "pdf", "jsonl"}:
+        raise HTTPException(status_code=404, detail="Формат не поддерживается")
+    if request.page >= len(request.editor.pages):
+        raise HTTPException(status_code=422, detail="Страница не найдена")
+    groups = editor_page_strokes(request.editor.pages[request.page], include_guides=request.include_guides)
+    filename = f"inkflow-editor-{request.page + 1}.{format_name}"
+    headers = {"Content-Disposition": content_disposition(filename)}
+    if format_name == "jsonl":
+        samples = [
+            sample_from_strokes(
+                group.layer_id, group.text, group.strokes, page_index=request.page, block_id=group.layer_id
+            )
+            for group in groups
+            if any(group.strokes)
+        ]
+        lines = [
+            json.dumps(
+                {
+                    "format": "inkflow-online-dxdy-penup",
+                    "version": 1,
+                    "units": "mm",
+                    "y_down": True,
+                    **sample.model_dump(),
+                },
+                ensure_ascii=False,
+            )
+            for sample in samples
+        ]
+        return Response(
+            "\n".join(lines) + ("\n" if lines else ""), media_type="application/x-ndjson", headers=headers
+        )
+    parts = [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">',
+        '<rect width="210" height="297" fill="white"/>',
+    ]
+    for group in groups:
+        parts.append(
+            f'<g data-layer-id="{escape(group.layer_id, quote=True)}" fill="none" '
+            'stroke="#28429C" stroke-width="0.225" stroke-opacity="0.88" '
+            'stroke-linecap="round" stroke-linejoin="round">'
+        )
+        for stroke in group.strokes:
+            if stroke:
+                points = " ".join(f"{_fmt(x)},{_fmt(y)}" for x, y in stroke)
+                parts.append(f'<polyline points="{points}"/>')
+        parts.append("</g>")
+    parts.append("</svg>")
+    svg = "\n".join(parts).encode()
+    if format_name == "svg":
+        return Response(svg, media_type="image/svg+xml", headers=headers)
+    with fitz.open(stream=svg, filetype="svg") as doc:
+        if format_name == "pdf":
+            return Response(doc.convert_to_pdf(), media_type="application/pdf", headers=headers)
+        pix = doc[0].get_pixmap(dpi=300, alpha=False)
+        return Response(pix.tobytes("png"), media_type="image/png", headers=headers)
