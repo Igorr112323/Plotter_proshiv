@@ -114,3 +114,39 @@ def test_offline_plan_rotation_compensates_calibrated_geometry() -> None:
     travel = next(line for line in plan if line.startswith("G0 X") and line != "G0 X0 Y0 F5000")
     x, y = c.work_offset(20, 20)
     assert travel == f"G0 X{x:.3f} Y{y:.3f} F5000"
+
+
+def test_editor_preview_and_machine_coordinates_share_single_y_inversion(client: object) -> None:
+    from fastapi.testclient import TestClient
+
+    assert isinstance(client, TestClient)
+    c = rotated(10)
+    save_calibration(c)
+    editor = {
+        "activePageId": "p",
+        "pages": [
+            {
+                "id": "p",
+                "name": "A4",
+                "guides": [],
+                "layers": [
+                    {
+                        "id": "l",
+                        "name": "Line",
+                        "type": "line",
+                        "visible": True,
+                        "locked": False,
+                        "points": [{"x": 20, "y": 30}, {"x": 21, "y": 30}],
+                        "arrow": False,
+                    }
+                ],
+            }
+        ],
+    }
+    response = client.post("/api/plotter/sheet/preview", json={"editor": editor})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["strokes"][0][0] == [20, 30]  # preview is editor coordinates, Y down
+    assert result["work_offsets"][0][0] == pytest.approx(c.work_offset(20, 297 - 30))
+    expected_x, expected_y = result["work_offsets"][0][0]
+    assert build_sheet_plan(c, [[(20, 30), (21, 30)]])[3] == f"G0 X{expected_x:.3f} Y{expected_y:.3f} F5000"

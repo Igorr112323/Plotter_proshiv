@@ -101,6 +101,7 @@ export const api = {
   clonePhoto: (file: File, name: string, base: string) => { const body = new FormData(); body.append('file', file); body.append('name', name); body.append('base_pack_id', base); return request<{ profile: HandwritingProfile; preview_svg: string; warnings: string[] }>('/api/handwriting/clone-from-photo', { method: 'POST', body }); },
   selectPhotoReuse: (id: string) => request<{ explicit_reuse: boolean }>(`/api/handwriting/profiles/${encodeURIComponent(id)}/select-reuse`, { method: 'POST' }),
 
+  plotterSheetPreview: (editor: EditorDocument) => request<{page_id: string; strokes: number[][][]; work_offsets: number[][][] | null}>('/api/plotter/sheet/preview', {method:'POST', body:JSON.stringify({editor})}),
   plotterSheet: () => request<SheetState>('/api/plotter/sheet'),
   plotterSheetStart: () => request<SheetState>('/api/plotter/sheet/start', {method:'POST', body:JSON.stringify({width:210, height:297})}),
   plotterSheetCapture: (corner: SheetCorner) => request<SheetState>('/api/plotter/sheet/capture', {method:'POST', body:JSON.stringify({corner, pen_manually_raised:true})}),

@@ -7,8 +7,11 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, FiniteFloat
 
+from backend.app.models.editor import EditorDocument
 from backend.app.plotter.calibration import CalibrationWizard
 from backend.app.plotter.grbl import Bounds, GrblDriver, GrblError, PenConfig, list_serial_ports
+from backend.app.plotter.sheet_calibration import load_calibration
+from backend.app.plotter.sheet_plan import build_sheet_plan
 from backend.app.plotter.sheet_wizard import SheetWizard
 
 router = APIRouter(prefix="/plotter", tags=["plotter"])
@@ -282,3 +285,35 @@ def sheet_reset(body: SheetReset) -> dict:
     if not body.confirmed:
         raise HTTPException(status_code=400, detail="Подтвердите сброс калибровки")
     return _call(sheet_wizard.reset, driver)
+
+
+class SheetPreviewRequest(BaseModel):
+    editor: EditorDocument
+
+
+@router.post("/sheet/preview")
+def sheet_preview(body: SheetPreviewRequest) -> dict:
+    """Read-only preview of editor strokes; never sends anything to the controller."""
+    from backend.app.services.handwriting.editor_export import editor_page_strokes
+
+    page = next(page for page in body.editor.pages if page.id == body.editor.activePageId)
+    strokes = [
+        stroke
+        for group in editor_page_strokes(page, include_guides=False)
+        for stroke in group.strokes
+        if stroke
+    ]
+    if sum(map(len, strokes)) > 100000:
+        raise HTTPException(status_code=422, detail="Слишком много точек для предпросмотра")
+    calibration = load_calibration()
+    offsets = None
+    if calibration and strokes:
+        try:
+            build_sheet_plan(calibration, strokes)
+            offsets = [
+                [calibration.work_offset(x, calibration.sheetHeightMm - y) for x, y in stroke]
+                for stroke in strokes
+            ]
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"page_id": page.id, "strokes": strokes, "work_offsets": offsets}
