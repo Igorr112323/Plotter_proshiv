@@ -82,7 +82,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export type PlotterSnapshot = {
-  connected: boolean; desynced: boolean;
+  connected: boolean; desynced: boolean; report_mm_verified: boolean;
   status: { state: string; mpos: Array<number | null> | null; wpos: Array<number | null> | null; feed: number | null; spindle: number | null; pins: string } | null;
   job: { state: string; total: number; acked: number; error: string | null };
 };

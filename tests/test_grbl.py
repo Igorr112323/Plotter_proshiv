@@ -26,6 +26,7 @@ class FakeSerial:
         self.writes: list[bytes] = []
         self.x, self.y = 63.1, 45.2
         self.wco: tuple[float, float, float] | None = None
+        self.pins = ""
         self.delay = False
         self.waiting: list[bytes] = []
         self.error_for = ""
@@ -39,7 +40,9 @@ class FakeSerial:
             self.writes.append(data)
             if data == b"?":
                 wco = "" if self.wco is None else f"|WCO:{self.wco[0]},{self.wco[1]},0"
-                self.emit(f"<Idle|MPos:{self.x:.3f},{self.y:.3f},0.000|FS:0,0|Pn:XY{wco}>\n".encode())
+                self.emit(
+                    f"<Idle|MPos:{self.x:.3f},{self.y:.3f},0.000|FS:0,0|Pn:{self.pins}{wco}>\n".encode()
+                )
             elif data == b"\x18":
                 self.waiting.clear()
             elif data in (b"!", b"~"):
@@ -51,7 +54,7 @@ class FakeSerial:
             else:
                 line = data.decode().strip()
                 if line == "$$":
-                    self.emit(b"$0=3\n$20=0\n$100=80.000\nok\n")
+                    self.emit(b"$0=3\n$13=0\n$20=0\n$100=80.000\nok\n")
                 elif line == "G92 X0 Y0":
                     self.wco = (self.x, self.y, 0)
                     self.emit(b"ok\n")
@@ -96,6 +99,7 @@ def wait_job(driver: GrblDriver) -> dict:
 
 
 def setup_origin(driver: GrblDriver) -> None:
+    driver.read_settings()
     driver.zero_here()
     driver.configure(Bounds(), PenConfig(mode="servo", up=10, down=40), False)
 
@@ -117,6 +121,9 @@ def test_connect_is_silent_zero_and_limits(device: tuple[GrblDriver, FakeSerial]
     driver, fake = device
     assert fake.writes == []
     assert driver.status()["status"]["wpos"] is None
+    with pytest.raises(GrblError, match="прочитайте"):
+        driver.jog(1, 0, 100)
+    driver.read_settings()
     with pytest.raises(GrblError, match="Рабочая позиция неизвестна"):
         driver.jog(1, 0, 100)
     setup_origin(driver)
@@ -134,7 +141,7 @@ def test_connect_is_silent_zero_and_limits(device: tuple[GrblDriver, FakeSerial]
 
 def test_settings_explicit_and_pen_calibration(device: tuple[GrblDriver, FakeSerial]) -> None:
     driver, fake = device
-    assert driver.read_settings() == {0: 3, 20: 0, 100: 80}
+    assert driver.read_settings() == {0: 3, 13: 0, 20: 0, 100: 80}
     with pytest.raises(GrblError):
         driver.write_setting(20, 9)
     driver.write_setting(20, 1)
@@ -165,6 +172,7 @@ def test_job_preflight_is_fail_closed() -> None:
         "M3 S999",
         "G1 Z-50",
         "G1 X1 F99999",
+        "G1 X1",
     ]:
         with pytest.raises(GrblError):
             validate_job([line], (0, 0), Bounds(), pen)
@@ -178,8 +186,8 @@ def test_stream_acks_return_pen_up_and_error_stops(device: tuple[GrblDriver, Fak
     assert snap["job"]["state"] == "completed" and snap["job"]["acked"] == 4
     assert fake.writes[-2:] == [b"G0 X0 Y0\n", b"?"]
     assert fake.writes[-4] == b"M3 S10\n"  # raise before returning to origin
-    fake.error_for = "G1 X20 Y20"
-    driver.start_stream(["G1 X20 Y20", "G1 X30 Y30"])
+    fake.error_for = "G1 X20 Y20 F500"
+    driver.start_stream(["G1 X20 Y20 F500", "G1 X30 Y30 F500"])
     snap = wait_job(driver)
     assert snap["job"]["state"] == "error" and "error:20" in snap["job"]["error"]
     assert fake.writes[-1] == b"\x18" and snap["desynced"]
@@ -189,7 +197,7 @@ def test_pause_resume_stop_no_auto_return(device: tuple[GrblDriver, FakeSerial])
     driver, fake = device
     setup_origin(driver)
     fake.delay = True
-    driver.start_stream([f"G1 X{i} Y1" for i in range(1, 20)])
+    driver.start_stream([f"G1 X{i} Y1 F500" for i in range(1, 20)])
     deadline = time.monotonic() + 1
     while len(fake.waiting) < 4 and time.monotonic() < deadline:
         time.sleep(0.005)
@@ -201,7 +209,7 @@ def test_pause_resume_stop_no_auto_return(device: tuple[GrblDriver, FakeSerial])
     driver.resume()
     assert wait_job(driver)["job"]["state"] == "completed"
     fake.delay = True
-    driver.start_stream([f"G1 X{i} Y1" for i in range(1, 20)])
+    driver.start_stream([f"G1 X{i} Y1 F500" for i in range(1, 20)])
     deadline = time.monotonic() + 1
     while len(fake.waiting) < 4 and time.monotonic() < deadline:
         time.sleep(0.005)
@@ -246,3 +254,105 @@ def test_api_requires_user_confirmation(client: TestClient) -> None:
     response = client.post("/api/plotter/connect", json={"port": "COM9"})
     assert response.status_code == 400 and "перо поднято" in response.json()["detail"]
     assert client.post("/api/plotter/run", json={"lines": ["G0 X0 Y0"]}).status_code == 400
+
+
+def test_stop_during_preflight_cannot_be_cleared(
+    device: tuple[GrblDriver, FakeSerial], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    driver, fake = device
+    setup_origin(driver)
+    original = grbl.validate_job
+
+    def stop_during_validation(*args: object, **kwargs: object) -> list[str]:
+        result = original(*args, **kwargs)
+        driver.stop()
+        return result
+
+    monkeypatch.setattr(grbl, "validate_job", stop_during_validation)
+    before = len(fake.writes)
+    driver.start_stream(["G1 X1 Y1 F500"])
+    assert wait_job(driver)["job"]["state"] == "stopped"
+    new = fake.writes[before:]
+    assert b"\x18" in new
+    assert b"G1 X1 Y1 F500\n" not in new
+    with pytest.raises(GrblError):
+        driver._exchange("G1 X2 Y2")
+
+
+def test_startup_banner_and_unexpected_reset(device: tuple[GrblDriver, FakeSerial]) -> None:
+    driver, fake = device
+    with fake.lock:
+        fake.emit(b"Grbl 1.3a ['$' for help]\r\n")
+    assert driver.read_settings()[13] == 0
+    with fake.lock:
+        fake.emit(b"Grbl 1.3a ['$' for help]\r\n")
+    with pytest.raises(GrblError, match="перезапустился"):
+        driver.status()
+    assert driver.snapshot()["desynced"]
+
+
+def test_inch_reports_do_not_authorize_motion(device: tuple[GrblDriver, FakeSerial]) -> None:
+    driver, fake = device
+    original = fake.write
+
+    def inch_reply(data: bytes) -> int:
+        if data == b"$$\n":
+            with fake.lock:
+                fake.writes.append(data)
+                fake.emit(b"$13=1\nok\n")
+            return len(data)
+        return original(data)
+
+    fake.write = inch_reply
+    assert driver.read_settings()[13] == 1
+    assert not driver.snapshot()["report_mm_verified"]
+    with pytest.raises(GrblError, match="\\$13=0"):
+        driver.zero_here()
+    assert b"G92 X0 Y0\n" not in fake.writes
+
+
+def test_plotter_api_fake_serial_end_to_end(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.api.routes import plotter
+
+    fake = FakeSerial()
+    driver = GrblDriver(timeout=0.3)
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fake)
+    monkeypatch.setattr(plotter, "driver", driver)
+    try:
+        response = client.post("/api/plotter/connect", json={"port": "COM9", "pen_raised_confirmed": True})
+        assert response.status_code == 200 and fake.writes == []
+        assert client.get("/api/plotter/snapshot").json()["connected"]
+        assert fake.writes == []
+        assert client.post("/api/plotter/zero").status_code == 409
+        assert client.get("/api/plotter/settings").json()["13"] == 0
+        assert client.post("/api/plotter/zero").status_code == 200
+        assert (
+            client.post(
+                "/api/plotter/profile", json={"pen_mode": "servo", "pen_up": 10, "pen_down": 40}
+            ).status_code
+            == 200
+        )
+        assert client.post("/api/plotter/pen", json={"action": "up"}).status_code == 200
+        assert client.post("/api/plotter/jog", json={"x": -1, "y": 0, "feed": 500}).status_code == 409
+        assert (
+            client.post(
+                "/api/plotter/run", json={"lines": ["G0 X1 Y2", "M3 S40", "G1 X2 Y3 F500"], "confirmed": True}
+            ).status_code
+            == 200
+        )
+        assert wait_job(driver)["job"]["state"] == "completed"
+        assert client.post("/api/plotter/disconnect").status_code == 200
+    finally:
+        driver.disconnect()
+
+
+def test_active_limit_inputs_block_xy_motion(device: tuple[GrblDriver, FakeSerial]) -> None:
+    driver, fake = device
+    setup_origin(driver)
+    fake.pins = "XY"
+    before = len(fake.writes)
+    with pytest.raises(GrblError, match="концевиков XY"):
+        driver.jog(1, 1, 100)
+    with pytest.raises(GrblError, match="концевиков XY"):
+        driver.start_stream(["G0 X1 Y1"])
+    assert not any(item.startswith((b"G1 ", b"G0 ")) for item in fake.writes[before:])

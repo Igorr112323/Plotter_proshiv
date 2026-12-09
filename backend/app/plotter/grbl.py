@@ -148,9 +148,11 @@ class _BluetoothSocket:
     def __init__(self, address: str, channel: int) -> None:
         if not re.fullmatch(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}", address) or not 1 <= channel <= 30:
             raise GrblError("Укажите MAC-адрес Bluetooth и RFCOMM-канал 1–30")
-        if not hasattr(socket, "AF_BLUETOOTH") or not hasattr(socket, "BTPROTO_RFCOMM"):
+        family = getattr(socket, "AF_BTH", None) or getattr(socket, "AF_BLUETOOTH", None)
+        protocol = getattr(socket, "BTPROTO_RFCOMM", None)
+        if family is None or protocol is None:
             raise GrblError("RFCOMM недоступен в этой системе; используйте виртуальный COM-порт")
-        self.sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+        self.sock = socket.socket(family, socket.SOCK_STREAM, protocol)
         try:
             self.sock.settimeout(5)
             self.sock.connect((address, channel))
@@ -224,6 +226,8 @@ def validate_job(lines: list[str], start: tuple[float, float], bounds: Bounds, p
         if code == "G" and command in (90, 21) and len(words) == 1:
             pass
         elif code == "G" and command in (0, 1) and set(values) <= {"G", "X", "Y", "Z", "F"}:
+            if command == 1 and "F" not in values:
+                raise GrblError(f"Укажите скорость F для G1 в строке {index}")
             if "F" in values and not 0 < values["F"] <= bounds.max_feed:
                 raise GrblError(f"Недопустимая скорость в строке {index}")
             if "Z" in values:
@@ -278,6 +282,7 @@ class GrblDriver:
         self._paused = threading.Event()
         self._running = False
         self._desynced = False
+        self._report_mm_verified = False
         self._rx = bytearray()
         self._wco: tuple[float | None, float | None, float | None] | None = None
         self._status: dict[str, Any] | None = None
@@ -302,6 +307,7 @@ class GrblDriver:
             self._wco = None
             self._status = None
             self._desynced = False
+            self._report_mm_verified = False
             self._abort.clear()
             self._paused.clear()
             self._job = {"state": "idle", "total": 0, "acked": 0, "error": None}
@@ -325,7 +331,8 @@ class GrblDriver:
                 raise GrblError("Остановлено: переподключите плоттер")
             try:
                 if self.device.write(data) != len(data):
-                    raise GrblError("Неполная отправка данных в плоттер")
+                    self._desynced = True
+                    raise GrblError("Неполная отправка данных в плоттер; переподключите устройство")
             except (OSError, serial.SerialException) as exc:
                 self._desynced = True
                 raise GrblError(f"Ошибка передачи: {exc}") from exc
@@ -361,10 +368,21 @@ class GrblDriver:
             with self._state_lock:
                 self._status = status
                 self._wco = status["wco"]
+            if self._running:
+                self._require_clear_limits(status)
             return "status"
         if line.lower().startswith("grbl "):
+            initial_banner = (
+                not self._report_mm_verified
+                and self._wco is None
+                and self._status is None
+                and not self._running
+            )
+            self._report_mm_verified = False
             self._wco = None
             self._status = None
+            if initial_banner:
+                return "other"
             self._desynced = True
             raise GrblError("Контроллер перезапустился; переподключите плоттер и установите ноль")
         if line.upper().startswith("ALARM"):
@@ -385,6 +403,10 @@ class GrblDriver:
         if self._running:
             raise GrblError("Дождитесь завершения задания")
 
+    def _require_report_mm(self) -> None:
+        if not self._report_mm_verified:
+            raise GrblError("Сначала вручную прочитайте $$ и убедитесь, что $13=0 (отчёт в мм)")
+
     def _exchange(self, command: str, *, timeout: float | None = None, job: bool = False) -> list[str]:
         if not command.isascii() or any(c in command for c in "\r\n") or len(command) > 100:
             raise GrblError("Недопустимая команда")
@@ -403,8 +425,10 @@ class GrblDriver:
         """Send a validated line; unsafe raw modal commands are deliberately not accepted."""
         with self._io:
             self._check_ready()
+            self._require_report_mm()
             status = self._status_locked()
             x, y = self._idle_xy(status)
+            self._require_clear_limits(status)
             clean = validate_job([line], (x, y), self.bounds, self.pen)
             self._exchange("G21")
             self._exchange("G90")
@@ -434,6 +458,7 @@ class GrblDriver:
                 "status": self._status,
                 "job": dict(self._job),
                 "desynced": self._desynced,
+                "report_mm_verified": self._report_mm_verified,
             }
 
     @staticmethod
@@ -445,10 +470,18 @@ class GrblDriver:
             raise GrblError("Рабочая позиция неизвестна: запросите WCO или установите ноль здесь")
         return float(wpos[0]), float(wpos[1])
 
+    @staticmethod
+    def _require_clear_limits(status: dict[str, Any], axes: str = "XYZ") -> None:
+        active = "".join(axis for axis in axes if axis in status.get("pins", ""))
+        if active:
+            raise GrblError(f"Активны входы концевиков {active}; проверьте проводку и состояние до движения")
+
     def read_settings(self) -> dict[int, float]:
         with self._io:
             self._check_ready()
-            return parse_settings(self._exchange("$$"))
+            settings = parse_settings(self._exchange("$$"))
+            self._report_mm_verified = settings.get(13) == 0
+            return settings
 
     def write_setting(self, number: int, value: float) -> None:
         # Bounds cover documented GRBL settings; unknown and non-finite values are rejected.
@@ -491,6 +524,10 @@ class GrblDriver:
             if status["state"].lower() != "idle":
                 raise GrblError("Менять настройки можно только в состоянии Idle")
             self._exchange(f"${number}={_fmt(value)}")
+            if number == 13:
+                self._report_mm_verified = False
+                self._wco = None
+                self._status = None
 
     def configure(self, bounds: Bounds, pen: PenConfig, homing_enabled: bool) -> None:
         values = (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y, bounds.max_feed)
@@ -511,6 +548,7 @@ class GrblDriver:
     def zero_here(self) -> None:
         with self._io:
             self._check_ready()
+            self._require_report_mm()
             status = self._status_locked()
             if status["state"].lower() != "idle" or status["mpos"] is None:
                 raise GrblError("Для установки нуля нужны Idle и машинные координаты MPos")
@@ -526,7 +564,10 @@ class GrblDriver:
             raise GrblError("Неверная скорость или шаг перемещения")
         with self._io:
             self._check_ready()
-            x, y = self._idle_xy(self._status_locked())
+            self._require_report_mm()
+            status = self._status_locked()
+            x, y = self._idle_xy(status)
+            self._require_clear_limits(status, "XY")
             target_x, target_y = x + dx, y + dy
             self.bounds.check(target_x, target_y)
             self._exchange("G21")
@@ -536,7 +577,10 @@ class GrblDriver:
     def return_to_zero(self) -> None:
         with self._io:
             self._check_ready()
-            self._idle_xy(self._status_locked())
+            self._require_report_mm()
+            status = self._status_locked()
+            self._idle_xy(status)
+            self._require_clear_limits(status, "XY")
             self.bounds.check(0, 0)
             self._exchange("G21")
             self._exchange("G90")
@@ -546,7 +590,11 @@ class GrblDriver:
         command = self.pen.command(up)
         with self._io:
             self._check_ready()
-            self._idle_xy(self._status_locked())
+            self._require_report_mm()
+            status = self._status_locked()
+            self._idle_xy(status)
+            if self.pen.mode == "z":
+                self._require_clear_limits(status, "Z")
             self._exchange("G21")
             self._exchange("G90")
             self._exchange(command)
@@ -556,6 +604,12 @@ class GrblDriver:
             raise GrblError("Homing отключён в профиле; сначала включите его вручную")
         with self._io:
             self._check_ready()
+            self._require_report_mm()
+            status = self._status_locked()
+            state = status["state"].lower()
+            self._require_clear_limits(status)
+            if state not in {"idle", "alarm"}:
+                raise GrblError("Homing доступен только при остановленном станке")
             self._exchange("$H", timeout=120)
             self._wco = None
             self._status = None
@@ -563,11 +617,13 @@ class GrblDriver:
     def start_stream(self, lines: list[str]) -> None:
         with self._io:
             self._check_ready()
-            start = self._idle_xy(self._status_locked())
+            self._require_report_mm()
+            status = self._status_locked()
+            start = self._idle_xy(status)
+            self._require_clear_limits(status)
             clean = validate_job(lines, start, self.bounds, self.pen)
             if self.pen.mode == "disabled":
                 raise GrblError("Перед заданием настройте подъём пера")
-            self._abort.clear()
             self._paused.clear()
             with self._state_lock:
                 self._running = True
@@ -680,7 +736,8 @@ class GrblDriver:
             self._wco = None
             self._status = None
             try:
-                self.device.write(b"\x18")
+                if self.device.write(b"\x18") != 1:
+                    raise GrblError("Не удалось полностью отправить остановку")
             except (OSError, serial.SerialException) as exc:
                 raise GrblError(f"Не удалось отправить остановку: {exc}") from exc
         with self._state_lock:
