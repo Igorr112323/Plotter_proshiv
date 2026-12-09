@@ -766,6 +766,8 @@ def test_emergency_hold_api_never_resets_or_resumes(
         assert response.json()["pen_state"] == "unknown"
         assert fake.writes[before:] == [b"!", b"?"]
         assert response.json()["hold_confirmed"] is True
+        driver._handle("<Idle|MPos:0,0,0>")
+        assert driver.snapshot()["hold_confirmed"] is False
         with pytest.raises(GrblError, match=r"Hold|остановка"):
             driver.set_pen(True)
         assert b"~" not in fake.writes[before:] and b"\x18" not in fake.writes[before:]

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useEditorStore } from '../store/useEditorStore';
 import { SheetPreview } from './SheetPreview';
 import { SheetWizard } from './SheetWizard';
-import { api, type CalibrationState, type PlotterSnapshot } from '../lib/api';
+import { api, type CalibrationState, type PlotterSnapshot, type SheetState } from '../lib/api';
 
 type Snapshot = PlotterSnapshot;
 type Port = { port: string; description: string };
@@ -14,6 +15,8 @@ const coord = (value: number | null | undefined) => value == null ? '—' : valu
 
 export function PlotterView() {
   const [tab, setTab] = useState<'control' | 'terminal'>('control');
+  const [sheet, setSheet] = useState<SheetState | null>(null);
+  const editor = useEditorStore(s => s.history.present);
   const [wizard, setWizard] = useState<CalibrationState | null>(null);
   const [upCommand, setUpCommand] = useState('');
   const [downCommand, setDownCommand] = useState('');
@@ -36,6 +39,15 @@ export function PlotterView() {
   const [busy, setBusy] = useState(false);
   const running = snapshot?.job.state === 'running' || snapshot?.job.state === 'paused';
   const connected = snapshot?.connected ?? false;
+  const activePage = editor.pages.find(p => p.id === editor.activePageId);
+  const hasText = !!activePage?.layers.some(layer => layer.type === 'text' && layer.visible && layer.text.trim());
+  const printReasons = [
+    !connected && 'подключите плоттер',
+    !sheet?.saved && 'выполните калибровку листа',
+    !snapshot?.pen_calibrated && 'выполните калибровку пера',
+    !hasText && 'добавьте текст на активную страницу редактора',
+    'подтверждение BL и шлюз печати ещё не реализованы',
+  ].filter(Boolean);
   const update = useCallback((p: Partial<Profile>) => { setProfile(v => ({ ...v, ...p })); setProfileDirty(true); }, []);
   const refresh = useCallback(async () => { setSnapshot(await api.plotterStatus()); }, []);
   const action = async (fn: () => Promise<unknown>, refreshAfter = false) => {
@@ -93,7 +105,7 @@ export function PlotterView() {
         <div className="mt-3 flex flex-wrap gap-2"><button className={button} disabled={busy || running} onClick={() => void action(profileSave)}>Применить профиль</button><button className={button} disabled={penDisabled} onClick={() => { if (window.confirm('Проверить подъём пера? Механизм придёт в движение.')) void action(async () => { await profileSave(); await api.plotterPen('up'); }, true); }}>Тест подъёма</button><button className={button} disabled={penDisabled} onClick={() => { if (window.confirm('Проверить опускание пера? Механизм придёт в движение.')) void action(async () => { await profileSave(); await api.plotterPen('down'); }, true); }}>Тест опускания</button></div>
       </section>
       <SheetPreview />
-      <SheetWizard connected={connected} ready={connected && !!snapshot?.report_mm_verified && !snapshot?.desynced && !running} penCalibrated={!!snapshot?.pen_calibrated} onJogDone={refresh} />
+      <SheetWizard connected={connected} ready={connected && !!snapshot?.report_mm_verified && !snapshot?.desynced && !running} penCalibrated={!!snapshot?.pen_calibrated} onJogDone={refresh} onStateChange={setSheet} />
       <section className={card}><h2 className="font-semibold">Мастер калибровки пера</h2><p className="mt-1 text-xs text-warning">Команды могут привести в движение неизвестный механизм. Проверяйте каждую только при безопасном положении; Z требует известной рабочей позиции.</p>
         {snapshot?.pen_calibrated && <p className="mt-2 text-xs">Сохранено: вверх {snapshot.pen_commands?.up}, вниз {snapshot.pen_commands?.down}</p>}
         {!wizard?.initial && <><p className="mt-3 text-sm">Перо сейчас поднято?</p><div className="mt-2 flex flex-wrap gap-2">{([['up','Да'],['down','Нет'],['unknown','Не знаю']] as const).map(([v,label]) => <button className={button} key={v} disabled={calibrationDisabled} onClick={() => void action(async () => { await profileSave(); setWizard(await api.plotterCalibrationStart(v)); setSnapshot(await api.plotterSnapshot()); setUpCommand(''); setDownCommand(''); })}>{label}</button>)}</div></>}
@@ -104,7 +116,7 @@ export function PlotterView() {
         <div className="mt-3 flex flex-wrap gap-2"><button className={button} disabled={manualDisabled} onClick={() => move(0, -step)}>↑ Y−</button><button className={button} disabled={manualDisabled} onClick={() => move(-step, 0)}>← X−</button><button className={button} disabled={manualDisabled} onClick={() => move(step, 0)}>X+ →</button><button className={button} disabled={manualDisabled} onClick={() => move(0, step)}>Y+ ↓</button></div>
         <div className="mt-3 flex flex-wrap gap-2"><button className={button} disabled={penDisabled} onClick={() => void action(() => api.plotterPen('up'), true)}>Поднять перо</button><button className={button} disabled={penDisabled} onClick={() => void action(() => api.plotterPen('down'), true)}>Опустить перо</button><button className={button} disabled={manualDisabled} onClick={() => void action(() => api.plotterZero(), true)}>Установить ноль здесь</button><button className={button} disabled={manualDisabled} onClick={() => { if (window.confirm('Вернуться к рабочему нулю? Убедитесь, что перо поднято.')) void action(() => api.plotterReturn(), true); }}>Вернуться в ноль</button><button className={button} disabled={manualDisabled || !profile.homing_enabled} onClick={() => { if (window.confirm('Запустить homing $H? Механизм придёт в движение.')) void action(() => api.plotterHome(), true); }}>Homing $H</button></div>
       </section>
-      <section className={card}><h2 className="font-semibold">Печать</h2><p className="mt-2 text-xs text-warning">Печать отключена: шлюз калибровки листа ещё не готов.</p><button className={`${button} mt-3`} disabled title="Шлюз печати 7C ещё не готов">Писать</button></section>
+      <section className={card}><h2 className="font-semibold">Печать</h2><p className="mt-2 text-xs text-warning">Печать недоступна: {printReasons.join('; ')}.</p><button className={`${button} mt-3`} disabled title={printReasons.join('; ')}>Писать</button></section>
       <section className={card}><h2 className="font-semibold">Настройки GRBL</h2><p className="mt-2 text-xs">$13: {settings?.['13'] ?? snapshot?.settings?.['13'] ?? '—'} · $21: {settings?.['21'] ?? snapshot?.settings?.['21'] ?? '—'} · $22: {settings?.['22'] ?? snapshot?.settings?.['22'] ?? '—'}</p>{(settings?.['13'] ?? snapshot?.settings?.['13']) === 1 && <button className={`${button} mt-2`} disabled={!connected || !!running || busy || !!snapshot?.desynced} onClick={() => { if (window.confirm('Изменить $13 на 0 и использовать миллиметры?')) void action(async () => { await api.plotterWriteSetting(13, 0); setSettings(await api.plotterSettings()); setSnapshot(await api.plotterSnapshot()); }); }}>Переключить отчёт на мм ($13=0)</button>}<p className="mt-1 text-xs text-secondary">Авточтение после подключения; запись только по подтверждению. Не меняйте параметры без понимания действия.</p><div className="mt-3 flex flex-wrap gap-2"><button className={button} disabled={!connected || !!running || busy || !!snapshot?.desynced} onClick={() => void action(async () => setSettings(await api.plotterSettings()), true)}>Прочитать $$</button></div>{settings && <pre className="mt-3 max-h-32 overflow-auto text-xs">{Object.entries(settings).map(([k,v]) => `$${k}=${v}`).join('\n')}</pre>}<div className="mt-3 grid grid-cols-2 gap-2 text-xs"><label>Номер $<input className={input} type="number" value={settingNumber} onChange={e => setSettingNumber(Number(e.target.value))}/></label><label>Значение<input className={input} type="number" value={settingValue} onChange={e => setSettingValue(Number(e.target.value))}/></label></div><button className={`${button} mt-3`} disabled={!connected || !!running || busy || !!snapshot?.desynced} onClick={() => { if (window.confirm(`Изменить $${settingNumber} на ${settingValue}?`)) void action(() => api.plotterWriteSetting(settingNumber, settingValue), true); }}>Записать настройку</button></section>
     </div>}
   </div></div>;

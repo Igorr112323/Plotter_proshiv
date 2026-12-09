@@ -333,6 +333,7 @@ class GrblDriver:
                 self.device = None
             self.connection_key = None
             self.connection_port = None
+            self._hold_confirmed = False
             self._pen_state = "unknown"
             self._wco = None
             self._status = None
@@ -398,6 +399,8 @@ class GrblDriver:
             with self._state_lock:
                 self._status = status
                 self._wco = status["wco"]
+                if not status["state"].lower().startswith("hold"):
+                    self._hold_confirmed = False
                 if status["state"].lower().startswith(("alarm", "sleep", "hold", "door")):
                     self._pen_state = "unknown"
             if self._running:
@@ -405,6 +408,7 @@ class GrblDriver:
             return "status"
         if line.lower().startswith("grbl "):
             self._pen_state = "unknown"
+            self._hold_confirmed = False
             initial_banner = (
                 not self._report_mm_verified
                 and self._wco is None
@@ -420,6 +424,7 @@ class GrblDriver:
             raise GrblError("Контроллер перезапустился; переподключите плоттер и установите ноль")
         if line.upper().startswith("ALARM"):
             self._pen_state = "unknown"
+            self._hold_confirmed = False
             self._wco = None
             self._desynced = True
             raise GrblError(f"Авария плоттера: {line}")

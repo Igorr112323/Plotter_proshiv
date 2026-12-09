@@ -6,16 +6,16 @@ const directions = ['левому нижнему', 'правому нижнем�
 const coords: Record<SheetCorner, [number, number]> = {br:[190, 277], bl:[20,277], tl:[20,20], tr:[190,20]};
 const button = 'rounded-lg border border-hairline bg-surface px-3 py-2 text-sm hover:bg-app disabled:opacity-40';
 
-export function SheetWizard({connected, ready, penCalibrated, onJogDone}: {connected: boolean; ready: boolean; penCalibrated: boolean; onJogDone?: () => Promise<void>}) {
+export function SheetWizard({connected, ready, penCalibrated, onJogDone, onStateChange}: {connected: boolean; ready: boolean; penCalibrated: boolean; onJogDone?: () => Promise<void>; onStateChange?: (sheet: SheetState) => void}) {
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [step, setStep] = useState(1);
   const [chosen, setChosen] = useState<SheetCorner | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { void api.plotterSheet().then(setSheet).catch(() => setError('Не удалось загрузить калибровку листа')); }, [connected]);
+  useEffect(() => { void api.plotterSheet().then(result => {setSheet(result); onStateChange?.(result);}).catch(() => setError('Не удалось загрузить калибровку листа')); }, [connected, onStateChange]);
   const run = async (fn: () => Promise<SheetState>) => {
     setBusy(true); setError('');
-    try { setSheet(await fn()); } catch (e) { setError(e instanceof Error ? e.message : 'Ошибка калибровки'); }
+    try { const result = await fn(); setSheet(result); onStateChange?.(result); } catch (e) { setError(e instanceof Error ? e.message : 'Ошибка калибровки'); }
     finally { setBusy(false); }
   };
   const draft = sheet?.draft;
