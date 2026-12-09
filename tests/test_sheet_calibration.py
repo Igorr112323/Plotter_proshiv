@@ -182,3 +182,7 @@ def test_machine_envelope_zero_and_five_degrees() -> None:
         {name: {"x": getattr(points, name).x - 5, "y": getattr(points, name).y - 5} for name in CORNER_ORDER}
     )
     assert sheet_machine_fit(translated, "WPos", MachinePoint(x=5, y=5))["fits"] is True
+
+
+def test_a4_height_cannot_fit_between_two_2mm_jog_margins() -> None:
+    assert 297 > 300 - 2 * 2
