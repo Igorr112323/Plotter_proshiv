@@ -12,6 +12,7 @@ import re
 import socket
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
@@ -278,6 +279,8 @@ class GrblDriver:
         self._wco: tuple[float | None, float | None, float | None] | None = None
         self._status: dict[str, Any] | None = None
         self._last_status_line = ""
+        self._log: deque[str] = deque(maxlen=300)
+        self._pen_state = "unknown"
         self._job: dict[str, Any] = {"state": "idle", "total": 0, "acked": 0, "error": None}
 
     def connect(self, port: str, baud: int = 115200, *, transport: str = "serial", channel: int = 1) -> None:
@@ -301,12 +304,14 @@ class GrblDriver:
             self.connection_port = port.strip()
             self.connection_generation += 1
             self._rx.clear()
+            self._log.clear()
             self._wco = None
             self._status = None
             self._desynced = False
             self._report_mm_verified = False
             self._settings = {}
             self.calibrated = False
+            self._pen_state = "unknown"
             self._abort.clear()
             self._paused.clear()
             self._job = {"state": "idle", "total": 0, "acked": 0, "error": None}
@@ -320,6 +325,7 @@ class GrblDriver:
                 self.device = None
             self.connection_key = None
             self.connection_port = None
+            self._pen_state = "unknown"
             self._wco = None
             self._status = None
             self._rx.clear()
@@ -340,6 +346,11 @@ class GrblDriver:
                     except (OSError, serial.SerialException) as exc:
                         self._desynced = True
                         raise GrblError(f"Ошибка передачи: {exc}") from exc
+                    with self._state_lock:
+                        label = (
+                            "Ctrl-X" if data == b"\x18" else data.decode("ascii", errors="replace").strip()
+                        )
+                        self._log.append(f"> {label}")
                     return
             time.sleep(0.02)
 
@@ -354,6 +365,8 @@ class GrblDriver:
                 self._rx = bytearray(rest)
                 line = data.decode("ascii", errors="replace").strip()
                 if line:
+                    with self._state_lock:
+                        self._log.append(f"< {line}")
                     return line
                 continue
             try:
@@ -375,10 +388,13 @@ class GrblDriver:
             with self._state_lock:
                 self._status = status
                 self._wco = status["wco"]
+                if status["state"].lower().startswith(("alarm", "sleep")):
+                    self._pen_state = "unknown"
             if self._running:
                 self._require_clear_limits(status)
             return "status"
         if line.lower().startswith("grbl "):
+            self._pen_state = "unknown"
             initial_banner = (
                 not self._report_mm_verified
                 and self._wco is None
@@ -393,6 +409,7 @@ class GrblDriver:
             self._desynced = True
             raise GrblError("Контроллер перезапустился; переподключите плоттер и установите ноль")
         if line.upper().startswith("ALARM"):
+            self._pen_state = "unknown"
             self._wco = None
             self._desynced = True
             raise GrblError(f"Авария плоттера: {line}")
@@ -487,6 +504,8 @@ class GrblDriver:
                 "settings": dict(self._settings),
                 "no_limit_switches": self.no_limit_switches,
                 "pen_calibrated": self.calibrated,
+                "pen_state": self._pen_state,
+                "log": list(self._log),
                 "pen_z_bounds": {"min": self.pen.z_min, "max": self.pen.z_max},
                 "pen_commands": {"up": self.pen.command(True), "down": self.pen.command(False)}
                 if self.calibrated
@@ -755,8 +774,10 @@ class GrblDriver:
                     raise GrblError("Текущая позиция Z вне границ профиля")
             self._exchange("G21")
             self._exchange("G90")
+            self._pen_state = "unknown"
             self._exchange(command)
             self._wait_idle(job=False)
+            self._pen_state = "up" if up else "down"
 
     def try_pen_candidate(self, command: str) -> list[str]:
         if command not in PEN_CANDIDATES:
@@ -781,6 +802,7 @@ class GrblDriver:
                     raise GrblError("Кандидат Z выходит за границы профиля")
                 self._exchange("G21")
                 self._exchange("G90")
+            self._pen_state = "unknown"
             result = self._exchange(command)
             self._wait_idle(job=False)
             return result
@@ -805,6 +827,7 @@ class GrblDriver:
         with self._io:
             self._check_ready()
             self.calibrated = False
+            self._pen_state = "unknown"
             self.pen = PenConfig(z_min=self.pen.z_min, z_max=self.pen.z_max)
 
     def home(self) -> None:
@@ -857,8 +880,6 @@ class GrblDriver:
             ).start()
 
     def _stream_worker(self, lines: list[str]) -> None:
-        from collections import deque
-
         try:
             with self._io:
                 self._exchange("G21", job=True)
@@ -908,6 +929,7 @@ class GrblDriver:
                     with contextlib.suppress(OSError, serial.SerialException):
                         self.device.write(b"\x18")
             self._desynced = True
+            self._pen_state = "unknown"
             self._wco = None
             self._status = None
             with self._state_lock:
@@ -957,6 +979,7 @@ class GrblDriver:
                 raise GrblError("Плоттер не подключён")
             self._abort.set()
             self._desynced = True
+            self._pen_state = "unknown"
             self._wco = None
             self._status = None
             try:

@@ -711,3 +711,28 @@ def test_sheet_jog_restores_absolute_mode_when_motion_rejected(device: tuple[Grb
     with pytest.raises(GrblError, match="error:20"):
         wizard.jog(driver, 1, 0)
     assert fake.writes[-3:] == [b"G91\n", b"G1 X1 Y0 F1000\n", b"G90\n"]
+
+
+def test_pen_state_is_conservative_and_log_contains_acknowledgements(
+    device: tuple[GrblDriver, FakeSerial],
+) -> None:
+    driver, fake = device
+    assert driver.snapshot()["pen_state"] == "unknown"
+    setup_origin(driver)
+    assert driver.snapshot()["pen_state"] == "unknown"
+    driver.set_pen(True)
+    snap = driver.snapshot()
+    assert snap["pen_state"] == "up"
+    assert "> G1 Z0 F8000" in snap["log"]
+    assert "< ok" in snap["log"]
+    assert snap["log"][-1].startswith("< <Idle|")
+    driver.set_pen(False)
+    assert driver.snapshot()["pen_state"] == "down"
+    driver._handle("<Alarm|MPos:0,0,0>")
+    assert driver.snapshot()["pen_state"] == "unknown"
+    fake.error_for = "G1 Z0 F8000"
+    with pytest.raises(GrblError):
+        driver.set_pen(True)
+    assert driver.snapshot()["pen_state"] == "unknown"
+    driver.disconnect()
+    assert driver.snapshot()["pen_state"] == "unknown"
