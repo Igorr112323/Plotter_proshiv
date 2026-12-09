@@ -38,23 +38,7 @@ class Bounds:
             raise GrblError(f"Точка X{x:.3f} Y{y:.3f} за границами рабочей области")
 
 
-PEN_CANDIDATES = (
-    "M5",
-    "M3 S0",
-    "M3 S255",
-    "M3 S500",
-    "M3 S1000",
-    "M3 S2000",
-    "M4 S1000",
-    "M8",
-    "M9",
-    "G0 Z2",
-    "G0 Z-2",
-    "G0 Z5",
-    "G0 Z-5",
-    "G1 Z2 F100",
-    "G1 Z-2 F100",
-)
+PEN_CANDIDATES = ("G1 Z0 F8000", "G1 Z5 F8000")
 
 
 @dataclass(frozen=True)
@@ -69,45 +53,23 @@ class PenConfig:
     custom_down: str = ""
 
     def validate(self) -> None:
-        if self.mode not in {"disabled", "servo", "z", "custom"} or self.up_command not in {"m3", "m5"}:
-            raise GrblError("Неверный режим пера")
+        if self.mode not in {"disabled", "custom"}:
+            raise GrblError("Поддерживаются только проверенные команды Z; пройдите мастер пера")
         if not all(math.isfinite(v) for v in (self.up, self.down, self.z_min, self.z_max)):
             raise GrblError("Значения калибровки должны быть конечными")
         if self.z_min >= self.z_max:
             raise GrblError("Неверные пределы оси Z")
-        if self.mode == "servo" and (not 0 <= self.up <= 1000 or not 0 <= self.down <= 1000):
-            raise GrblError("Значения серво должны быть в диапазоне 0–1000")
-        if self.mode == "z" and not (
-            self.z_min <= self.up <= self.z_max and self.z_min <= self.down <= self.z_max
-        ):
-            raise GrblError("Калибровка пера выходит за пределы оси Z")
-        if self.mode in {"servo", "z"} and self.up_command != "m5" and self.up == self.down:
-            raise GrblError("Значения подъёма и опускания пера должны различаться")
-        if self.mode == "z" and self.up == self.down:
-            raise GrblError("Значения подъёма и опускания пера должны различаться")
         if self.mode == "custom":
-            if (
-                self.custom_up not in PEN_CANDIDATES
-                or self.custom_down not in PEN_CANDIDATES
-                or self.custom_up == self.custom_down
-            ):
-                raise GrblError("Выберите разные проверенные команды подъёма и опускания")
-            for command in (self.custom_up, self.custom_down):
-                match = re.search(r"Z(-?\d+)", command)
-                if match and not self.z_min <= float(match[1]) <= self.z_max:
-                    raise GrblError("Команда пера выходит за пределы оси Z")
+            if (self.custom_up, self.custom_down) != PEN_CANDIDATES:
+                raise GrblError("Нужны проверенные команды подъёма Z0 и опускания Z5")
+            if not (self.z_min <= 0 <= self.z_max and self.z_min <= 5 <= self.z_max):
+                raise GrblError("Команда пера выходит за пределы оси Z")
 
     def command(self, up: bool) -> str:
         self.validate()
         if self.mode == "disabled":
             raise GrblError("Сначала настройте механизм пера")
-        if self.mode == "custom":
-            return self.custom_up if up else self.custom_down
-        if self.mode == "z":
-            return f"G0 Z{_fmt(self.up if up else self.down)}"
-        if up and self.up_command == "m5":
-            return "M5"
-        return f"M3 S{_fmt(self.up if up else self.down)}"
+        return self.custom_up if up else self.custom_down
 
 
 def _fmt(value: float) -> str:
@@ -505,18 +467,10 @@ class GrblDriver:
                 return [self._last_status_line]
         if line == "$$":
             return [f"${key}={_fmt(value)}" for key, value in sorted(self.read_settings().items())] + ["ok"]
-        if line == "G92 X0 Y0":
-            self.zero_here()
-            return ["ok"]
-        if self.calibrated and line in {self.pen.command(True), self.pen.command(False)}:
-            self.set_pen(line == self.pen.command(True))
-            return ["ok"]
         if line in {"$I", "$G", "$#", "$N"}:
             with self._io:
                 self._check_ready()
                 return [*self._exchange(line), "ok"]
-        if line.startswith(("G0 ", "G00 ", "G1 ", "G01 ")) and not re.search(r"\bZ", line):
-            return [*self.send_line(line), "ok"]
         raise GrblError("Команда терминала не поддерживается безопасной проверкой границ; она не отправлена")
 
     def _status_locked(self) -> dict[str, Any]:

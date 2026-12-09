@@ -130,8 +130,9 @@ def write_setting(body: SettingRequest) -> dict[str, str]:
 
 @router.post("/jog")
 def jog(body: JogRequest) -> dict[str, str]:
-    _call(driver.jog, body.x, body.y, body.feed)
-    return {"status": "ok"}
+    raise HTTPException(
+        status_code=409, detail="Старое движение отключено до реализации безопасного машинного jog"
+    )
 
 
 @router.post("/pen")
@@ -148,22 +149,19 @@ def zero() -> dict[str, str]:
 
 @router.post("/return")
 def return_to_zero() -> dict[str, str]:
-    _call(driver.return_to_zero)
-    return {"status": "ok"}
+    raise HTTPException(status_code=409, detail="Возврат отключён до реализации безопасного шлюза")
 
 
 @router.post("/home")
 def home() -> dict[str, str]:
-    _call(driver.home)
-    return {"status": "ok"}
+    raise HTTPException(status_code=409, detail="Homing отключён до реализации безопасного шлюза")
 
 
 @router.post("/run")
 def run(body: RunRequest) -> dict[str, Any]:
     if not body.confirmed:
         raise HTTPException(status_code=400, detail="Подтвердите запуск задания")
-    _call(driver.start_stream, body.lines)
-    return driver.snapshot()
+    raise HTTPException(status_code=409, detail="Старый запуск отключён: шлюз печати 7C ещё не готов")
 
 
 @router.post("/pause")

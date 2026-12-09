@@ -104,8 +104,8 @@ def wait_job(driver: GrblDriver) -> dict:
 def setup_origin(driver: GrblDriver) -> None:
     driver.read_settings()
     driver.zero_here()
-    driver.configure(Bounds(), PenConfig(mode="servo", up=10, down=40), False)
-    driver.install_calibration("M3 S0", "M3 S255")
+    driver.configure(Bounds(), PenConfig(), False)
+    driver.install_calibration("G1 Z0 F8000", "G1 Z5 F8000")
 
 
 def test_status_parser_and_settings() -> None:
@@ -153,19 +153,17 @@ def test_settings_explicit_and_pen_calibration(device: tuple[GrblDriver, FakeSer
     setup_origin(driver)
     driver.set_pen(True)
     driver.set_pen(False)
-    assert b"M3 S0\n" in fake.writes and b"M3 S255\n" in fake.writes
+    assert b"G1 Z0 F8000\n" in fake.writes and b"G1 Z5 F8000\n" in fake.writes
     driver.clear_calibration()
-    driver.install_calibration("G0 Z2", "G1 Z-2 F100")
-    driver.set_pen(True)
-    driver.set_pen(False)
-    assert b"G0 Z2\n" in fake.writes and b"G1 Z-2 F100\n" in fake.writes
+    with pytest.raises(GrblError):
+        driver.install_calibration("G0 Z2", "G1 Z-2 F100")
     with pytest.raises(GrblError):
         driver.home()
 
 
 def test_job_preflight_is_fail_closed() -> None:
-    pen = PenConfig(mode="servo", up=10, down=40)
-    assert validate_job(["G0 X20 Y30", "M3 S40", "G1 X30 F500", "M3 S10"], (0, 0), Bounds(), pen)
+    pen = PenConfig(mode="custom", custom_up="G1 Z0 F8000", custom_down="G1 Z5 F8000")
+    assert validate_job(["G0 X20 Y30", "G1 Z5 F8000", "G1 X30 F500", "G1 Z0 F8000"], (0, 0), Bounds(), pen)
     for line in [
         "G91",
         "G20",
@@ -186,11 +184,11 @@ def test_job_preflight_is_fail_closed() -> None:
 def test_stream_acks_return_pen_up_and_error_stops(device: tuple[GrblDriver, FakeSerial]) -> None:
     driver, fake = device
     setup_origin(driver)
-    driver.start_stream(["G0 X5 Y5", "M3 S255", "G1 X10 Y10 F500", "M3 S0"])
+    driver.start_stream(["G0 X5 Y5", "G1 Z5 F8000", "G1 X10 Y10 F500", "G1 Z0 F8000"])
     snap = wait_job(driver)
     assert snap["job"]["state"] == "completed" and snap["job"]["acked"] == 4
     assert fake.writes[-2:] == [b"G0 X0 Y0\n", b"?"]
-    assert fake.writes[-4] == b"M3 S0\n"  # raise before returning to origin
+    assert fake.writes[-4] == b"G1 Z0 F8000\n"  # raise before returning to origin
     fake.error_for = "G1 X20 Y20 F500"
     driver.start_stream(["G1 X20 Y20 F500", "G1 X30 Y30 F500"])
     snap = wait_job(driver)
@@ -335,8 +333,9 @@ def test_plotter_api_fake_serial_end_to_end(client: TestClient, monkeypatch: pyt
             client.post(
                 "/api/plotter/profile", json={"pen_mode": "servo", "pen_up": 10, "pen_down": 40}
             ).status_code
-            == 200
+            == 409
         )
+        assert client.post("/api/plotter/profile", json={}).status_code == 200
         assert client.post("/api/plotter/pen", json={"action": "up"}).status_code == 409
         assert client.post("/api/plotter/calibration/start", json={"initial": "down"}).status_code == 200
         for index, result in ((0, "up"), (1, "down")):
@@ -348,7 +347,9 @@ def test_plotter_api_fake_serial_end_to_end(client: TestClient, monkeypatch: pyt
             )
             assert client.post("/api/plotter/calibration/observe", json={"result": result}).status_code == 200
         assert (
-            client.post("/api/plotter/calibration/finish", json={"up": "M5", "down": "M3 S0"}).status_code
+            client.post(
+                "/api/plotter/calibration/finish", json={"up": "G1 Z0 F8000", "down": "G1 Z5 F8000"}
+            ).status_code
             == 200
         )
         assert client.post("/api/plotter/pen", json={"action": "up"}).status_code == 200
@@ -357,9 +358,8 @@ def test_plotter_api_fake_serial_end_to_end(client: TestClient, monkeypatch: pyt
             client.post(
                 "/api/plotter/run", json={"lines": ["G0 X1 Y2", "M3 S0", "G1 X2 Y3 F500"], "confirmed": True}
             ).status_code
-            == 200
+            == 409
         )
-        assert wait_job(driver)["job"]["state"] == "completed"
         assert client.post("/api/plotter/disconnect").status_code == 200
     finally:
         driver.disconnect()
@@ -369,7 +369,7 @@ def test_active_limit_inputs_block_xy_motion(device: tuple[GrblDriver, FakeSeria
     driver, fake = device
     setup_origin(driver)
     fake.pins = "XY"
-    driver.configure(Bounds(), PenConfig(mode="servo", up=10, down=40), False, no_limit_switches=False)
+    driver.configure(Bounds(), PenConfig(), False, no_limit_switches=False)
     fake.hard_limits = 1
     driver.read_settings()
     before = len(fake.writes)
@@ -397,12 +397,12 @@ def test_floating_xy_ignored_when_hard_limits_disabled(device: tuple[GrblDriver,
     driver, fake = device
     setup_origin(driver)
     fake.pins = "XY"
-    driver.configure(Bounds(), PenConfig(mode="servo", up=10, down=40), False, no_limit_switches=False)
+    driver.configure(Bounds(), PenConfig(), False, no_limit_switches=False)
     driver.jog(1, 1, 100)
     assert b"G1 X1 Y1 F100\n" in fake.writes
     fake.hard_limits = 1
     driver.read_settings()
-    driver.configure(Bounds(), PenConfig(mode="servo", up=10, down=40), False, no_limit_switches=True)
+    driver.configure(Bounds(), PenConfig(), False, no_limit_switches=True)
     driver.jog(1, 1, 100)  # user explicitly declares the pins unconnected
 
 
@@ -428,18 +428,18 @@ def test_calibration_requires_observation_and_restores_only_same_port(
         assert fake.writes.count((command + "\n").encode()) == before + 1
         with pytest.raises(GrblError, match="предыдущей"):
             wizard.test(driver, index)
-        result = "up" if command == "M3 S255" else "down" if command == "M8" else "no_move"
+        result = "up" if command == "G1 Z0 F8000" else "down"
         wizard.observe(driver, result)
-    assert wizard.finish(driver, "M3 S255", "M8")["calibrated"]
+    assert wizard.finish(driver, "G1 Z0 F8000", "G1 Z5 F8000")["calibrated"]
     driver.set_pen(True)
     driver.set_pen(False)
-    assert fake.writes[-1] == b"M8\n"
+    assert fake.writes[-1] == b"G1 Z5 F8000\n"
     driver.disconnect()
     fresh = FakeSerial()
     monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fresh)
     driver.connect("COM9")
     wizard.restore(driver)
-    assert driver.calibrated and driver.pen.command(True) == "M3 S255"
+    assert driver.calibrated and driver.pen.command(True) == "G1 Z0 F8000"
     assert fresh.writes == []  # restoration does not move the machine
     driver.disconnect()
     driver.connect("COM10")
@@ -452,8 +452,9 @@ def test_terminal_presets_and_bounded_commands(device: tuple[GrblDriver, FakeSer
     assert "<Idle" in driver.terminal("?")[0]
     assert "$21=0" in driver.terminal("$$")
     assert driver.terminal("$I") == ["ok"]
-    assert driver.terminal("G92 X0 Y0") == ["ok"]
-    assert driver.terminal("G1 X10 Y10 F100") == ["ok"]
+    for forbidden in ("G92 X0 Y0", "G1 X10 Y10 F100", "G1 Z0 F8000", "M3 S0", "M5"):
+        with pytest.raises(GrblError):
+            driver.terminal(forbidden)
     before = fake.writes[:]
     for unsafe in ("G1 X300 Y1 F100", "G91", "$20=1", "M3 S2000", "G0 Z-99", "G0 X1\n$20=1"):
         with pytest.raises(GrblError):
@@ -525,3 +526,20 @@ def test_sheet_draft_invalidated_by_reconnect(device: tuple[GrblDriver, FakeSeri
     assert not wizard.state(driver)["draft"]["session_valid"]
     with pytest.raises(GrblError, match="заново"):
         wizard.capture(driver, "br")
+
+
+def test_legacy_pen_records_are_not_restored(device: tuple[GrblDriver, FakeSerial]) -> None:
+    from backend.app.plotter.calibration import CalibrationWizard
+
+    driver, fake = device
+    wizard = CalibrationWizard()
+    wizard._save({driver.connection_key or "": {"up": "M5", "down": "M3 S255"}})
+    wizard.restore(driver)
+    assert not driver.calibrated
+    assert fake.writes == []
+    for up, down in (("M5", "M3 S0"), ("G1 Z5 F8000", "G1 Z0 F8000")):
+        with pytest.raises(GrblError):
+            driver.install_calibration(up, down)
+    with pytest.raises(GrblError):
+        driver.try_pen_candidate("M5")
+    assert fake.writes == []

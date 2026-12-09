@@ -27,18 +27,17 @@ describe('Панель GRBL', () => {
     await waitFor(() => expect(mock.plotterStatus).toHaveBeenCalled());
     expect(screen.getByRole('button', {name: /X\+ →/})).toBeDisabled();
     fireEvent.click(screen.getByRole('button', {name: 'Применить профиль'}));
-    await waitFor(() => expect(screen.getByRole('button', {name: /X\+ →/})).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', {name: /X\+ →/}));
-    await waitFor(() => expect(mock.plotterJog).toHaveBeenCalledWith({x: 1, y: 0, feed: 500}));
+    await waitFor(() => expect(screen.getByRole('button', {name: /X\+ →/})).toBeDisabled());
+    expect(mock.plotterJog).not.toHaveBeenCalled();
     confirm.mockRestore();
   });
   it('проверяет кандидаты по одному и показывает ответ терминала', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     mock.plotterSnapshot.mockReset(); mock.plotterSnapshot.mockResolvedValue(ready);
-    const start = {initial: 'down', next_index: 0, pending: null, candidates: ['M5', 'M3 S0'], observations: []};
+    const start = {initial: 'down', next_index: 0, pending: null, candidates: ['G1 Z0 F8000', 'G1 Z5 F8000'], observations: []};
     mock.plotterCalibrationStart.mockResolvedValue(start);
-    mock.plotterCalibrationTest.mockResolvedValue({...start, pending: 'M5'});
-    mock.plotterCalibrationObserve.mockResolvedValue({...start, next_index: 1, observations: [{command:'M5', result:'up'}]});
+    mock.plotterCalibrationTest.mockResolvedValue({...start, pending: 'G1 Z0 F8000'});
+    mock.plotterCalibrationObserve.mockResolvedValue({...start, next_index: 1, observations: [{command:'G1 Z0 F8000', result:'up'}]});
     mock.plotterTerminal.mockResolvedValue({lines: ['[VER:1.3a]', 'ok']});
     render(<PlotterView />);
     await waitFor(() => expect(screen.getByRole('button', {name: 'Нет'})).toBeEnabled());
@@ -48,7 +47,7 @@ describe('Панель GRBL', () => {
     await waitFor(() => expect(mock.plotterCalibrationTest).toHaveBeenCalledWith(0));
     fireEvent.click(screen.getByRole('button', {name:'Поднялось'}));
     await waitFor(() => expect(mock.plotterCalibrationObserve).toHaveBeenCalledWith('up'));
-    expect(screen.getByText('M3 S0')).toBeInTheDocument();
+    expect(screen.getByText('G1 Z5 F8000')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name:'Сырой терминал'}));
     fireEvent.click(screen.getByRole('button', {name:'$I'}));
     fireEvent.click(screen.getByRole('button', {name:'Отправить'}));

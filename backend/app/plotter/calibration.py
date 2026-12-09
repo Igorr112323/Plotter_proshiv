@@ -62,6 +62,9 @@ class CalibrationWizard:
                 or not isinstance(entry.get("down"), str)
             ):
                 raise GrblError("Сохранённая калибровка повреждена")
+            # Legacy M/S or nonstandard Z records cannot drive this machine.
+            if (entry["up"], entry["down"]) != PEN_CANDIDATES:
+                return
             try:
                 z_min, z_max = float(entry.get("z_min", -10)), float(entry.get("z_max", 10))
             except (TypeError, ValueError) as exc:
