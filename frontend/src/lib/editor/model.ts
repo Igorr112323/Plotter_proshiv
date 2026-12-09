@@ -6,6 +6,7 @@ export type TextLayer = {
   id: string; name: string; type: 'text'; visible: boolean; locked: boolean;
   x: number; baseline: number; width: number; text: string; profileId: string;
   xHeight: number; ascender: number; descender: number;
+  letterSpacing?: number; wordSpacing?: number; linePitch?: number; align?: 'left' | 'center' | 'right';
 };
 export type LineLayer = {
   id: string; name: string; type: 'line'; visible: boolean; locked: boolean;
@@ -105,4 +106,30 @@ export function reorderPage(document: EditorDocument, pageId: string, target: nu
   if (index < 0) return;
   const [page] = document.pages.splice(index, 1);
   document.pages.splice(Math.max(0, Math.min(target, document.pages.length)), 0, page);
+}
+
+/** Resize a text block from its right handle, optionally scaling the x-height. */
+export function resizeText(layer: TextLayer, width: number, proportional: boolean): void {
+  if (layer.locked || !Number.isFinite(width)) return;
+  const next = Math.min(210, Math.max(11, width));
+  if (proportional) layer.xHeight = Math.max(1.5, Math.min(2.2, layer.xHeight * next / layer.width));
+  layer.width = next;
+}
+
+/** Move one vertex, keeping the other vertices fixed. */
+export function moveVertex(layer: LineLayer, index: number, point: EditorPoint): void {
+  if (layer.locked || !layer.points[index] || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+  layer.points[index] = { ...point };
+}
+
+/** Scale all vertices around the first point. Uniform scale preserves proportions. */
+export function resizeLine(layer: LineLayer, endpoint: EditorPoint, proportional: boolean): void {
+  if (layer.locked || layer.points.length < 2 || !Number.isFinite(endpoint.x) || !Number.isFinite(endpoint.y)) return;
+  const origin = layer.points[0];
+  const last = layer.points[layer.points.length - 1];
+  const dx = last.x - origin.x, dy = last.y - origin.y;
+  let sx = Math.abs(dx) > 1e-6 ? (endpoint.x - origin.x) / dx : 1;
+  let sy = Math.abs(dy) > 1e-6 ? (endpoint.y - origin.y) / dy : 1;
+  if (proportional) { const scale = Math.abs(dx) >= Math.abs(dy) ? sx : sy; sx = scale; sy = scale; }
+  layer.points = layer.points.map(p => ({ x: origin.x + (p.x - origin.x) * sx, y: origin.y + (p.y - origin.y) * sy }));
 }

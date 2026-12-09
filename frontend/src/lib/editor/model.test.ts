@@ -41,3 +41,19 @@ describe('Геометрия редактора', () => {
     h = undo(h); expect(h.present.pages.map(p => p.id)).toEqual(['one', 'two']);
   });
 });
+
+it('масштабирует текст с ограничением роста и редактирует вершины полилинии', async () => {
+  const { resizeText, moveVertex, resizeLine } = await import('./model');
+  const label = { ...text };
+  resizeText(label, 100, true);
+  expect(label.width).toBe(100); expect(label.xHeight).toBe(2.2);
+  const line = { id: 'line', name:'Линия', type: 'line' as const, visible:true, locked:false,
+    points:[{x:0,y:0},{x:5,y:5},{x:10,y:10}], arrow:false };
+  resizeLine(line, {x:20,y:5}, true);
+  expect(line.points[1]).toEqual({x:10,y:10});
+  expect(line.points[2]).toEqual({x:20,y:20});
+  moveVertex(line, 1, {x:3,y:7});
+  expect(line.points[1]).toEqual({x:3,y:7});
+  line.locked=true; moveVertex(line, 1, {x:8,y:9});
+  expect(line.points[1]).toEqual({x:3,y:7});
+});

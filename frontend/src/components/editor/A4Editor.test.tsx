@@ -15,9 +15,15 @@ describe('Предварительный редактор A4', () => {
     fireEvent.change(screen.getByLabelText('Почерк'), {target:{value:'saved'}});
     await waitFor(() => expect(reuse).toHaveBeenCalledWith('saved'));
     await waitFor(() => expect(renderText).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByLabelText('Интервал букв'), {target:{value:'.2'}});
+    fireEvent.change(screen.getByLabelText('Интервал слов'), {target:{value:'1'}});
+    fireEvent.change(screen.getByLabelText('Межстрочный интервал, мм'), {target:{value:'6'}});
+    fireEvent.change(screen.getByLabelText('Выравнивание'), {target:{value:'center'}});
+    await waitFor(() => expect(renderText).toHaveBeenCalledTimes(2));
+    expect(renderText.mock.calls[1][0]).toMatchObject({line_pitch_mm:6,style_override:{letter_spacing:.2,word_spacing:1}});
     expect(renderText.mock.calls[0][0]).toMatchObject({profile_id:'saved',ink_color:'#28429C',pen_width_mm:.225,ink_opacity:.88});
     fireEvent.change(screen.getByLabelText('Текст'),{target:{value:'Новая фраза'}});
-    await waitFor(() => expect(renderText).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(renderText).toHaveBeenCalledTimes(3));
     fireEvent.click(screen.getByRole('button',{name:'Дублировать'}));
     expect(screen.getAllByText(/Текст/).length).toBeGreaterThan(1);
     fireEvent.click(screen.getByRole('button',{name:'Удалить'}));
