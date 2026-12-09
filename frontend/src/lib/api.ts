@@ -81,6 +81,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+export type SheetCorner = 'br' | 'bl' | 'tl' | 'tr';
+export type SheetState = {
+  saved: null | {sheetWidthMm: number; sheetHeightMm: number; createdAt: string; port: string; corners: Record<SheetCorner, {x: number; y: number}>};
+  draft: null | {width: number; height: number; port: string; corners: Partial<Record<SheetCorner, {x: number; y: number}>>; errors: string[]; session_valid: boolean};
+};
 export type CalibrationState = { initial: 'up' | 'down' | 'unknown' | null; next_index: number; pending: string | null; candidates: string[]; observations: {command: string; result: string}[] };
 export type PlotterSnapshot = {
   connected: boolean; desynced: boolean; report_mm_verified: boolean; pen_calibrated: boolean; no_limit_switches: boolean; settings: Record<string, number>; pen_commands: {up: string; down: string} | null; pen_z_bounds: {min: number; max: number};
@@ -96,6 +101,11 @@ export const api = {
   clonePhoto: (file: File, name: string, base: string) => { const body = new FormData(); body.append('file', file); body.append('name', name); body.append('base_pack_id', base); return request<{ profile: HandwritingProfile; preview_svg: string; warnings: string[] }>('/api/handwriting/clone-from-photo', { method: 'POST', body }); },
   selectPhotoReuse: (id: string) => request<{ explicit_reuse: boolean }>(`/api/handwriting/profiles/${encodeURIComponent(id)}/select-reuse`, { method: 'POST' }),
 
+  plotterSheet: () => request<SheetState>('/api/plotter/sheet'),
+  plotterSheetStart: () => request<SheetState>('/api/plotter/sheet/start', {method:'POST', body:JSON.stringify({width:210, height:297})}),
+  plotterSheetCapture: (corner: SheetCorner) => request<SheetState>('/api/plotter/sheet/capture', {method:'POST', body:JSON.stringify({corner, pen_manually_raised:true})}),
+  plotterSheetFinish: () => request<SheetState>('/api/plotter/sheet/finish', {method:'POST'}),
+  plotterSheetReset: () => request<SheetState>('/api/plotter/sheet/reset', {method:'POST', body:JSON.stringify({confirmed:true})}),
   plotterCalibration: () => request<CalibrationState>('/api/plotter/calibration'),
   plotterCalibrationStart: (initial: 'up' | 'down' | 'unknown') => request<CalibrationState>('/api/plotter/calibration/start', {method:'POST', body:JSON.stringify({initial})}),
   plotterCalibrationTest: (index: number) => request<CalibrationState>('/api/plotter/calibration/test', {method:'POST', body:JSON.stringify({index, confirmed:true})}),

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { SheetWizard } from './SheetWizard';
 import { api, type CalibrationState, type PlotterSnapshot } from '../lib/api';
 
 type Snapshot = PlotterSnapshot;
@@ -51,7 +52,7 @@ export function PlotterView() {
   }, [running, refresh]);
   const profileSave = async () => { await api.plotterProfile(profile); setSnapshot(await api.plotterSnapshot()); setProfileDirty(false); };
   const current = snapshot?.status;
-  const manualDisabled = true || !connected || !!running || busy || !!snapshot?.desynced || !snapshot?.report_mm_verified || profileDirty;
+  const manualDisabled = true;
   const penDisabled = !connected || !!running || busy || !!snapshot?.desynced || !snapshot?.report_mm_verified || profileDirty || !snapshot?.pen_calibrated;
   const calibrationDisabled = !connected || !!running || busy || !!snapshot?.desynced || !snapshot?.report_mm_verified;
   const move = (x: number, y: number) => action(() => api.plotterJog({ x, y, feed }), true);
@@ -87,6 +88,7 @@ export function PlotterView() {
         <label className="mt-3 block text-xs"><input type="checkbox" checked={profile.homing_enabled} onChange={e => update({ homing_enabled: e.target.checked })}/> Разрешить отдельную команду homing $H</label>
         <div className="mt-3 flex flex-wrap gap-2"><button className={button} disabled={busy || running} onClick={() => void action(profileSave)}>Применить профиль</button><button className={button} disabled={penDisabled} onClick={() => { if (window.confirm('Проверить подъём пера? Механизм придёт в движение.')) void action(async () => { await profileSave(); await api.plotterPen('up'); }, true); }}>Тест подъёма</button><button className={button} disabled={penDisabled} onClick={() => { if (window.confirm('Проверить опускание пера? Механизм придёт в движение.')) void action(async () => { await profileSave(); await api.plotterPen('down'); }, true); }}>Тест опускания</button></div>
       </section>
+      <SheetWizard connected={connected} ready={connected && !!snapshot?.report_mm_verified && !snapshot?.desynced && !running} />
       <section className={card}><h2 className="font-semibold">Мастер калибровки пера</h2><p className="mt-1 text-xs text-warning">Команды могут привести в движение неизвестный механизм. Проверяйте каждую только при безопасном положении; Z требует известной рабочей позиции.</p>
         {snapshot?.pen_calibrated && <p className="mt-2 text-xs">Сохранено: вверх {snapshot.pen_commands?.up}, вниз {snapshot.pen_commands?.down}</p>}
         {!wizard?.initial && <><p className="mt-3 text-sm">Перо сейчас поднято?</p><div className="mt-2 flex flex-wrap gap-2">{([['up','Да'],['down','Нет'],['unknown','Не знаю']] as const).map(([v,label]) => <button className={button} key={v} disabled={calibrationDisabled} onClick={() => void action(async () => { await profileSave(); setWizard(await api.plotterCalibrationStart(v)); setSnapshot(await api.plotterSnapshot()); setUpCommand(''); setDownCommand(''); })}>{label}</button>)}</div></>}

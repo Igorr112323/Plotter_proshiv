@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PlotterView } from './PlotterView';
 
 const { mock } = vi.hoisted(() => ({ mock: {
-  plotterPorts: vi.fn(), plotterSnapshot: vi.fn(), plotterConnect: vi.fn(), plotterSettings: vi.fn(), plotterStatus: vi.fn(), plotterProfile: vi.fn(), plotterJog: vi.fn(), plotterCalibration: vi.fn(), plotterCalibrationStart: vi.fn(), plotterCalibrationTest: vi.fn(), plotterCalibrationObserve: vi.fn(), plotterTerminal: vi.fn(),
+  plotterSheet: vi.fn(), plotterPorts: vi.fn(), plotterSnapshot: vi.fn(), plotterConnect: vi.fn(), plotterSettings: vi.fn(), plotterStatus: vi.fn(), plotterProfile: vi.fn(), plotterJog: vi.fn(), plotterCalibration: vi.fn(), plotterCalibrationStart: vi.fn(), plotterCalibrationTest: vi.fn(), plotterCalibrationObserve: vi.fn(), plotterTerminal: vi.fn(),
 } }));
 vi.mock('../lib/api', () => ({ api: mock }));
 const empty = { connected: false, desynced: false, report_mm_verified: false, status: null, job: { state: 'idle', total: 0, acked: 0, error: null } };
@@ -11,7 +11,7 @@ const connected = { ...empty, connected: true, no_limit_switches: true, pen_cali
 const ready = { ...connected, report_mm_verified: true };
 
 describe('Панель GRBL', () => {
-  beforeEach(() => { vi.clearAllMocks(); mock.plotterPorts.mockResolvedValue([{port: 'COM9', description: 'CH340'}]); mock.plotterSnapshot.mockResolvedValueOnce(empty).mockResolvedValue(ready); mock.plotterCalibration.mockResolvedValue({initial: null, next_index: 0, pending: null, candidates: [], observations: []}); mock.plotterConnect.mockResolvedValue(connected); mock.plotterSettings.mockResolvedValue({'13': 0}); mock.plotterStatus.mockResolvedValue({...connected, report_mm_verified: true}); mock.plotterProfile.mockResolvedValue({status: 'ok'}); mock.plotterJog.mockResolvedValue({status: 'ok'}); });
+  beforeEach(() => { vi.clearAllMocks(); mock.plotterSheet.mockResolvedValue({saved:null,draft:null}); mock.plotterPorts.mockResolvedValue([{port: 'COM9', description: 'CH340'}]); mock.plotterSnapshot.mockResolvedValueOnce(empty).mockResolvedValue(ready); mock.plotterCalibration.mockResolvedValue({initial: null, next_index: 0, pending: null, candidates: [], observations: []}); mock.plotterConnect.mockResolvedValue(connected); mock.plotterSettings.mockResolvedValue({'13': 0}); mock.plotterStatus.mockResolvedValue({...connected, report_mm_verified: true}); mock.plotterProfile.mockResolvedValue({status: 'ok'}); mock.plotterJog.mockResolvedValue({status: 'ok'}); });
   it('предупреждает перед подключением и читает настройки только после открытия', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<PlotterView />);
