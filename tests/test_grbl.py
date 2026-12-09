@@ -433,7 +433,7 @@ def test_calibration_requires_observation_and_restores_only_same_port(
     assert wizard.finish(driver, "G1 Z0 F8000", "G1 Z5 F8000")["calibrated"]
     driver.set_pen(True)
     driver.set_pen(False)
-    assert fake.writes[-1] == b"G1 Z5 F8000\n"
+    assert fake.writes[-2:] == [b"G1 Z5 F8000\n", b"?"]
     driver.disconnect()
     fresh = FakeSerial()
     monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fresh)
@@ -543,3 +543,34 @@ def test_legacy_pen_records_are_not_restored(device: tuple[GrblDriver, FakeSeria
     with pytest.raises(GrblError):
         driver.try_pen_candidate("M5")
     assert fake.writes == []
+
+
+def test_pen_calibration_waits_for_idle_after_ack(monkeypatch: pytest.MonkeyPatch) -> None:
+    class MovingSerial(FakeSerial):
+        def __init__(self) -> None:
+            super().__init__()
+            self.motion_reports = 0
+
+        def write(self, data: bytes) -> int:
+            if data == b"?" and self.motion_reports:
+                self.writes.append(data)
+                self.motion_reports -= 1
+                self.emit(b"<Run|MPos:63.1,45.2,0|WCO:63.1,45.2,0>\n")
+                return len(data)
+            result = super().write(data)
+            if data == b"G1 Z0 F8000\n":
+                self.motion_reports = 2
+            return result
+
+    fake = MovingSerial()
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fake)
+    driver = GrblDriver(timeout=0.3)
+    driver.connect("COM9")
+    try:
+        driver.read_settings()
+        driver.zero_here()
+        driver.try_pen_candidate("G1 Z0 F8000")
+        i = fake.writes.index(b"G1 Z0 F8000\n")
+        assert fake.writes[i + 1 :] == [b"?", b"?", b"?"]
+    finally:
+        driver.disconnect()

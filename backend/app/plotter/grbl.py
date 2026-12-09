@@ -673,6 +673,7 @@ class GrblDriver:
             self._exchange("G21")
             self._exchange("G90")
             self._exchange(command)
+            self._wait_idle(job=False)
 
     def try_pen_candidate(self, command: str) -> list[str]:
         if command not in PEN_CANDIDATES:
@@ -697,7 +698,9 @@ class GrblDriver:
                     raise GrblError("Кандидат Z выходит за границы профиля")
                 self._exchange("G21")
                 self._exchange("G90")
-            return self._exchange(command)
+            result = self._exchange(command)
+            self._wait_idle(job=False)
+            return result
 
     def install_calibration(
         self, up: str, down: str, *, z_min: float | None = None, z_max: float | None = None
