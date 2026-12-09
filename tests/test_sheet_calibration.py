@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+import math
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from backend.app.plotter.sheet_calibration import (
+    CORNER_ORDER,
+    Corners,
+    MachinePoint,
+    SheetCalibration,
+    geometry_issues,
+    load_calibration,
+    reset_calibration,
+    save_calibration,
+)
+from backend.app.plotter.sheet_plan import build_sheet_plan
+
+
+def rotated(angle: float = 0, *, mirrored: bool = False) -> SheetCalibration:
+    a = math.radians(angle)
+
+    def pt(x: float, y: float) -> MachinePoint:
+        if mirrored:
+            x = -x
+        return MachinePoint(x=12 + x * math.cos(a) - y * math.sin(a), y=6 + x * math.sin(a) + y * math.cos(a))
+
+    return SheetCalibration(
+        sheetWidthMm=210,
+        sheetHeightMm=297,
+        corners=Corners(bl=pt(0, 0), br=pt(210, 0), tl=pt(0, 297), tr=pt(210, 297)),
+        createdAt=datetime.now(UTC),
+        port="COM9",
+    )
+
+
+def test_corner_order_and_bilinear_rotated_mirrored() -> None:
+    assert CORNER_ORDER == ("br", "bl", "tl", "tr")
+    for angle in (0, 5, 10, -10):
+        for mirrored in (False, True):
+            c = rotated(angle, mirrored=mirrored)
+            assert c.work_offset(0, 0) == pytest.approx((0, 0))
+            for x, y, corner in ((210, 0, c.corners.br), (0, 297, c.corners.tl), (210, 297, c.corners.tr)):
+                p = c.machine_point(x, y)
+                assert (p.x, p.y) == pytest.approx((corner.x, corner.y))
+            center = c.machine_point(105, 148.5)
+            assert center.x == pytest.approx(
+                sum(p.x for p in (c.corners.bl, c.corners.br, c.corners.tl, c.corners.tr)) / 4
+            )
+            assert center.y == pytest.approx(
+                sum(p.y for p in (c.corners.bl, c.corners.br, c.corners.tl, c.corners.tr)) / 4
+            )
+
+
+def test_skew_quadrilateral_and_invalid_geometry() -> None:
+    c = rotated()
+    skew = c.model_copy(update={"corners": c.corners.model_copy(update={"tr": MachinePoint(x=225, y=300)})})
+    valid = SheetCalibration.model_validate(skew.model_dump())
+    assert valid.machine_point(210, 297).x == 225
+    crossed = c.corners.model_copy(update={"tr": c.corners.br, "br": c.corners.tr})
+    issues = geometry_issues(crossed, 210, 297)
+    assert any("угол" in error.lower() or "углы" in error.lower() for error in issues)
+    with pytest.raises(ValidationError, match="четырёхугольник"):
+        SheetCalibration.model_validate({**c.model_dump(), "corners": crossed.model_dump()})
+    bad_length = c.corners.model_copy(update={"br": MachinePoint(x=50, y=6)})
+    assert any("BL–BR" in issue for issue in geometry_issues(bad_length, 210, 297))
+    for x, y in ((-0.01, 0), (210.01, 0), (0, -1), (0, float("nan"))):
+        with pytest.raises(ValueError, match="пределами"):
+            c.machine_point(x, y)
+
+
+def test_calibration_atomic_roundtrip_corrupt_and_reset(tmp_path: Path) -> None:
+    path = tmp_path / "profile" / "calibration.json"
+    assert load_calibration(path) is None
+    cal = rotated(7)
+    save_calibration(cal, path)
+    assert load_calibration(path) == cal
+    path.write_text('{"version":1,"corners":', encoding="utf-8")
+    assert load_calibration(path) is None
+    reset_calibration(path)
+    assert not path.exists()
+
+
+def test_offline_plan_flips_y_and_preserves_pen_invariant() -> None:
+    cal = rotated()
+    # Editor's top-left (0,0) is sheet TL. BL becomes work offset (0,0).
+    plan = build_sheet_plan(cal, [[(0, 0), (2, 0)], [(10, 297), (10, 296)]])
+    assert plan[:4] == ["G21", "G90", "G1 Z0 F8000", "G0 X0 Y297 F5000"]
+    assert "G0 X10 Y0 F5000" in plan
+    assert plan[-2:] == ["G1 Z0 F8000", "G0 X0 Y0 F5000"]
+    pen_is_up = False
+    for line in plan:
+        assert line and line.isascii() and len(line) <= 79 and "\n" not in line
+        if line == "G1 Z0 F8000":
+            pen_is_up = True
+        elif line == "G1 Z5 F8000":
+            pen_is_up = False
+        elif line.startswith("G0 "):
+            assert pen_is_up
+    with pytest.raises(ValueError, match="пределы"):
+        build_sheet_plan(cal, [[(0, 0), (211, 0)]])
+    with pytest.raises(ValueError, match="Нет штрихов"):
+        build_sheet_plan(cal, [])
+    with pytest.raises(ValueError, match="Z0 и Z5"):
+        build_sheet_plan(cal.model_copy(update={"penUpZ": 2}), [[(0, 0)]])
+
+
+def test_offline_plan_rotation_compensates_calibrated_geometry() -> None:
+    c = rotated(10)
+    plan = build_sheet_plan(c, [[(20, 277), (30, 277)]])
+    travel = next(line for line in plan if line.startswith("G0 X") and line != "G0 X0 Y0 F5000")
+    x, y = c.work_offset(20, 20)
+    assert travel == f"G0 X{x:.3f} Y{y:.3f} F5000"

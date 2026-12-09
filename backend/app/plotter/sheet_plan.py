@@ -5,6 +5,7 @@ Document points are top-left-origin/Y-down, whereas sheet calibration uses Y-up.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Sequence
 
@@ -64,7 +65,7 @@ def build_sheet_plan(calibration: SheetCalibration, strokes: Sequence[Sequence[P
             _check_page_point(point, calibration)
         x, y = _mapped(stroke[0], calibration)
         lines.extend((f"G0 X{_num(x)} Y{_num(y)} F5000", "G1 Z5 F8000", "G4 P0.2"))
-        for a, b in zip(stroke, stroke[1:], strict=False):
+        for a, b in itertools.pairwise(stroke):
             for point in _subdivide(a, b):
                 segments += 1
                 if segments > MAX_SEGMENTS:
