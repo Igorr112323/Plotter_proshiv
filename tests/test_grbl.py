@@ -119,6 +119,8 @@ def test_status_parser_and_settings() -> None:
     parsed = parse_status(line, (60, 40, 0))
     assert parsed["wpos"] == pytest.approx((3.1, 5.2, 0))
     assert parse_status("<Run|WPos:3,4,0|MPos:5,9,0|FS:3,0>")["wco"] == (2, 5, 0)
+    derived = parse_status("<Idle|WPos:3,4,0|WCO:2,5,1>")
+    assert derived["mpos"] == (5, 9, 1) and derived["mpos_derived"]
     assert parse_settings(["$0=3", "$11=0.010", "$100=80.000", "ok"]) == {0: 3, 11: 0.01, 100: 80}
     with pytest.raises(GrblError):
         parse_status("<Idle|MPos:nan,0,0>")

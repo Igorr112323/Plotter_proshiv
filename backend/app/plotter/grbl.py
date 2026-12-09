@@ -96,6 +96,7 @@ def parse_status(
     out: dict[str, Any] = {
         "state": parts[0],
         "mpos": None,
+        "mpos_derived": False,
         "wpos": None,
         "wco": wco,
         "feed": None,
@@ -123,6 +124,9 @@ def parse_status(
         out["wco"] = tuple(m - w for m, w in zip(mpos, wpos, strict=True))
     elif mpos and offset:
         out["wpos"] = tuple(m - off if off is not None else None for m, off in zip(mpos, offset, strict=True))
+    elif wpos and offset:
+        out["mpos"] = tuple(w + off if off is not None else None for w, off in zip(wpos, offset, strict=True))
+        out["mpos_derived"] = True
     return out
 
 
