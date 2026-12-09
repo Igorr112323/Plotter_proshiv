@@ -6,7 +6,7 @@ const directions = ['правому нижнему', 'левому нижнем�
 const coords: Record<SheetCorner, [number, number]> = {br:[190, 277], bl:[20,277], tl:[20,20], tr:[190,20]};
 const button = 'rounded-lg border border-hairline bg-surface px-3 py-2 text-sm hover:bg-app disabled:opacity-40';
 
-export function SheetWizard({connected, ready, penCalibrated}: {connected: boolean; ready: boolean; penCalibrated: boolean}) {
+export function SheetWizard({connected, ready, penCalibrated, onJogDone}: {connected: boolean; ready: boolean; penCalibrated: boolean; onJogDone?: () => Promise<void>}) {
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [step, setStep] = useState(1);
   const [chosen, setChosen] = useState<SheetCorner | null>(null);
@@ -37,7 +37,7 @@ export function SheetWizard({connected, ready, penCalibrated}: {connected: boole
       <p className="text-xs text-warning">После первой отметки правило прямоугольника ±5 мм не позволит добраться до следующего угла A4. Исправление этого противоречия требует изменения правила. Печать недоступна.</p>
       {!penCalibrated && <p className="text-xs text-warning">Для перемещения сначала выполните калибровку пера Z0/Z5.</p>}
       <label className="block text-xs">Шаг, мм <select className="rounded border border-hairline p-1" value={step} onChange={e => setStep(Number(e.target.value))}><option value={0.1}>0.1</option><option value={1}>1</option><option value={10}>10</option></select></label>
-      <div className="flex gap-2">{([['↑',0,step],['↓',0,-step],['←',-step,0],['→',step,0]] as const).map(([v,x,y]) => <button className={button} key={v} disabled={!validDraft || !ready || !penCalibrated || busy} title={!penCalibrated ? 'Сначала калибруйте перо' : 'Перемещение в пределах проверенных границ'} aria-label={`Перемещение ${v}`} onClick={() => void run(() => api.plotterSheetJog(x,y))}>{v}</button>)}</div>
+      <div className="flex gap-2">{([['↑',0,step],['↓',0,-step],['←',-step,0],['→',step,0]] as const).map(([v,x,y]) => <button className={button} key={v} disabled={!validDraft || !ready || !penCalibrated || busy} title={!penCalibrated ? 'Сначала калибруйте перо' : 'Перемещение в пределах проверенных границ'} aria-label={`Перемещение ${v}`} onClick={() => void run(async () => { const result = await api.plotterSheetJog(x,y); await onJogDone?.(); return result; })}>{v}</button>)}</div>
       {current && <button className={`${button} w-full`} disabled={!validDraft || busy} onClick={() => {if (window.confirm('Подтвердите: перо поднято вручную и находится у нужного угла.')) void run(async () => {const result = await api.plotterSheetCapture(current); setChosen(null); return result;});}}>Запомнить угол</button>}
       <div className="flex flex-wrap gap-2">{order.filter(c => !!draft.corners[c]).map(c => <button key={c} className={button} disabled={!validDraft || busy} onClick={() => setChosen(c)}>Перезаписать {c.toUpperCase()}</button>)}</div>
       {draft.errors.map(e => <p key={e} className="text-xs text-warning">{e}</p>)}

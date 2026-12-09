@@ -695,7 +695,9 @@ class GrblDriver:
                 ):
                     raise GrblError("Текущая или целевая машинная позиция вне [0, 300] мм")
                 if corners and not (
-                    min(p[0] for p in corners) - 5 <= tx <= max(p[0] for p in corners) + 5
+                    min(p[0] for p in corners) - 5 <= x <= max(p[0] for p in corners) + 5
+                    and min(p[1] for p in corners) - 5 <= y <= max(p[1] for p in corners) + 5
+                    and min(p[0] for p in corners) - 5 <= tx <= max(p[0] for p in corners) + 5
                     and min(p[1] for p in corners) - 5 <= ty <= max(p[1] for p in corners) + 5
                 ):
                     raise GrblError(
