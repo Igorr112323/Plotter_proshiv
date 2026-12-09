@@ -181,7 +181,7 @@ def resume() -> dict[str, Any]:
 
 @router.post("/stop")
 def stop() -> dict[str, Any]:
-    _call(driver.stop)
+    _call(driver.request_hold)
     return driver.snapshot()
 
 

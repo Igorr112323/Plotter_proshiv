@@ -80,6 +80,7 @@ export function PlotterView() {
         {current?.pins && /[XYZ]/.test(current.pins) && !snapshot?.no_limit_switches && snapshot?.settings?.['21'] === 1 && <p className="mt-2 text-xs text-warning">Активны входы концевиков ({current.pins}). Движение заблокировано: проверьте проводку и состояние датчиков.</p>}
         {snapshot?.desynced && <p className="mt-2 text-xs text-warning">После остановки или ошибки переподключите устройство и проверьте ноль.</p>}
         <details className="mt-3 text-xs"><summary>Лог обмена</summary><pre aria-label="Лог обмена с плоттером" className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap">{(snapshot?.log ?? []).join('\n')}</pre></details>
+        <button className={`${button} mt-3`} disabled={!connected} onClick={() => { setError('Запрос удержания отправляется; положение пера неизвестно.'); void api.plotterStop().then(s => {setSnapshot(s); setError('Удержание запрошено. Подтверждение Hold ещё не получено; положение пера неизвестно. Не возобновляйте движение автоматически.');}).catch(e => setError(e instanceof Error ? e.message : 'Не удалось запросить удержание')); }}>Запросить остановку</button>
         {snapshot?.job.error && <p className="mt-2 text-xs text-warning">{snapshot.job.error}</p>}
       </section>
       <section className={card}><h2 className="font-semibold">Рабочая область и перо</h2><p className="mt-1 text-xs text-secondary">Границы и настройки этого сеанса не меняют контроллер; калибровка пера сохраняется для порта. После изменения примените профиль перед движением.</p>

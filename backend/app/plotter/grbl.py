@@ -271,6 +271,7 @@ class GrblDriver:
         self._write_lock = threading.Lock()
         self._state_lock = threading.RLock()
         self._abort = threading.Event()
+        self._hold_requested = threading.Event()
         self._paused = threading.Event()
         self._running = False
         self._desynced = False
@@ -313,6 +314,7 @@ class GrblDriver:
             self.calibrated = False
             self._pen_state = "unknown"
             self._abort.clear()
+            self._hold_requested.clear()
             self._paused.clear()
             self._job = {"state": "idle", "total": 0, "acked": 0, "error": None}
 
@@ -337,6 +339,8 @@ class GrblDriver:
                     raise GrblError("Плоттер не подключён")
                 if self._abort.is_set():
                     raise GrblError("Остановлено: переподключите плоттер")
+                if self._hold_requested.is_set() and data not in (b"?", b"!"):
+                    raise GrblError("Запрошена остановка: новые команды заблокированы до переподключения")
                 # Status queries are realtime-safe during hold; never enqueue motion on pause.
                 if not (job and data != b"?" and self._paused.is_set()):
                     try:
@@ -952,10 +956,27 @@ class GrblDriver:
             if status["state"].lower() == "idle":
                 self._idle_xy(status)
                 return
-            if status["state"].lower().startswith(("alarm", "door")):
+            if status["state"].lower().startswith(("alarm", "door", "hold", "sleep")):
                 raise GrblError(f"Плоттер остановлен: {status['state']}")
             time.sleep(0.1)
         raise GrblError("Истекло время ожидания завершения движения")
+
+    def request_hold(self) -> None:
+        """Request feed hold immediately, block new commands, never assert it was reached."""
+        with self._write_lock:
+            if self.device is None:
+                raise GrblError("Плоттер не подключён")
+            self._hold_requested.set()
+            self._pen_state = "unknown"
+            try:
+                if self.device.write(b"!") != 1:
+                    self._desynced = True
+                    raise GrblError("Не удалось полностью отправить запрос удержания")
+            except (OSError, serial.SerialException) as exc:
+                self._desynced = True
+                raise GrblError(f"Не удалось отправить запрос удержания: {exc}") from exc
+            with self._state_lock:
+                self._log.append("> !")
 
     def pause(self) -> None:
         if not self._running or self._abort.is_set():

@@ -736,3 +736,28 @@ def test_pen_state_is_conservative_and_log_contains_acknowledgements(
     assert driver.snapshot()["pen_state"] == "unknown"
     driver.disconnect()
     assert driver.snapshot()["pen_state"] == "unknown"
+
+
+def test_emergency_hold_api_never_resets_or_resumes(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.app.api.routes import plotter
+
+    fake = FakeSerial()
+    driver = GrblDriver(timeout=0.3)
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fake)
+    monkeypatch.setattr(plotter, "driver", driver)
+    try:
+        driver.connect("COM9")
+        setup_origin(driver)
+        driver.set_pen(False)
+        before = len(fake.writes)
+        response = client.post("/api/plotter/stop")
+        assert response.status_code == 200
+        assert response.json()["pen_state"] == "unknown"
+        assert fake.writes[before:] == [b"!"]
+        with pytest.raises(GrblError, match="остановка"):
+            driver.set_pen(True)
+        assert b"~" not in fake.writes[before:] and b"\x18" not in fake.writes[before:]
+    finally:
+        driver.disconnect()
