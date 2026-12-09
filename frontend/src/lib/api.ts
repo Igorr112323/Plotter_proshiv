@@ -83,7 +83,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export type CalibrationState = { initial: 'up' | 'down' | 'unknown' | null; next_index: number; pending: string | null; candidates: string[]; observations: {command: string; result: string}[] };
 export type PlotterSnapshot = {
-  connected: boolean; desynced: boolean; report_mm_verified: boolean; pen_calibrated: boolean; no_limit_switches: boolean; settings: Record<string, number>; pen_commands: {up: string; down: string} | null;
+  connected: boolean; desynced: boolean; report_mm_verified: boolean; pen_calibrated: boolean; no_limit_switches: boolean; settings: Record<string, number>; pen_commands: {up: string; down: string} | null; pen_z_bounds: {min: number; max: number};
   status: { state: string; mpos: Array<number | null> | null; wpos: Array<number | null> | null; feed: number | null; spindle: number | null; pins: string } | null;
   job: { state: string; total: number; acked: number; error: string | null };
 };

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PlotterView } from './PlotterView';
 
 const { mock } = vi.hoisted(() => ({ mock: {
-  plotterPorts: vi.fn(), plotterSnapshot: vi.fn(), plotterConnect: vi.fn(), plotterSettings: vi.fn(), plotterStatus: vi.fn(), plotterProfile: vi.fn(), plotterJog: vi.fn(), plotterCalibration: vi.fn(),
+  plotterPorts: vi.fn(), plotterSnapshot: vi.fn(), plotterConnect: vi.fn(), plotterSettings: vi.fn(), plotterStatus: vi.fn(), plotterProfile: vi.fn(), plotterJog: vi.fn(), plotterCalibration: vi.fn(), plotterCalibrationStart: vi.fn(), plotterCalibrationTest: vi.fn(), plotterCalibrationObserve: vi.fn(), plotterTerminal: vi.fn(),
 } }));
 vi.mock('../lib/api', () => ({ api: mock }));
 const empty = { connected: false, desynced: false, report_mm_verified: false, status: null, job: { state: 'idle', total: 0, acked: 0, error: null } };
@@ -31,5 +31,28 @@ describe('Панель GRBL', () => {
     fireEvent.click(screen.getByRole('button', {name: /X\+ →/}));
     await waitFor(() => expect(mock.plotterJog).toHaveBeenCalledWith({x: 1, y: 0, feed: 500}));
     confirm.mockRestore();
+  });
+  it('проверяет кандидаты по одному и показывает ответ терминала', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    mock.plotterSnapshot.mockReset(); mock.plotterSnapshot.mockResolvedValue(ready);
+    const start = {initial: 'down', next_index: 0, pending: null, candidates: ['M5', 'M3 S0'], observations: []};
+    mock.plotterCalibrationStart.mockResolvedValue(start);
+    mock.plotterCalibrationTest.mockResolvedValue({...start, pending: 'M5'});
+    mock.plotterCalibrationObserve.mockResolvedValue({...start, next_index: 1, observations: [{command:'M5', result:'up'}]});
+    mock.plotterTerminal.mockResolvedValue({lines: ['[VER:1.3a]', 'ok']});
+    render(<PlotterView />);
+    await waitFor(() => expect(screen.getByRole('button', {name: 'Нет'})).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', {name:'Нет'}));
+    await waitFor(() => expect(mock.plotterCalibrationStart).toHaveBeenCalledWith('down'));
+    fireEvent.click(screen.getByRole('button', {name:'Проверить кандидат'}));
+    await waitFor(() => expect(mock.plotterCalibrationTest).toHaveBeenCalledWith(0));
+    fireEvent.click(screen.getByRole('button', {name:'Поднялось'}));
+    await waitFor(() => expect(mock.plotterCalibrationObserve).toHaveBeenCalledWith('up'));
+    expect(screen.getByText('M3 S0')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name:'Сырой терминал'}));
+    fireEvent.click(screen.getByRole('button', {name:'$I'}));
+    fireEvent.click(screen.getByRole('button', {name:'Отправить'}));
+    await waitFor(() => expect(screen.getByLabelText('История терминала')).toHaveTextContent('[VER:1.3a]'));
+    vi.restoreAllMocks();
   });
 });

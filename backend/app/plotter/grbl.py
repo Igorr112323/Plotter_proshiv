@@ -503,6 +503,9 @@ class GrblDriver:
         if line == "G92 X0 Y0":
             self.zero_here()
             return ["ok"]
+        if self.calibrated and line in {self.pen.command(True), self.pen.command(False)}:
+            self.set_pen(line == self.pen.command(True))
+            return ["ok"]
         if line in {"$I", "$G", "$#", "$N"}:
             with self._io:
                 self._check_ready()
@@ -539,6 +542,7 @@ class GrblDriver:
                 "settings": dict(self._settings),
                 "no_limit_switches": self.no_limit_switches,
                 "pen_calibrated": self.calibrated,
+                "pen_z_bounds": {"min": self.pen.z_min, "max": self.pen.z_max},
                 "pen_commands": {"up": self.pen.command(True), "down": self.pen.command(False)}
                 if self.calibrated
                 else None,
@@ -683,11 +687,11 @@ class GrblDriver:
             self._exchange("G0 X0 Y0")
 
     def set_pen(self, up: bool) -> None:
-        if not self.calibrated:
-            raise GrblError("Сначала пройдите мастер калибровки пера")
-        command = self.pen.command(up)
         with self._io:
             self._check_ready()
+            if not self.calibrated:
+                raise GrblError("Сначала пройдите мастер калибровки пера")
+            command = self.pen.command(up)
             self._require_report_mm()
             status = self._status_locked()
             self._idle_xy(status)
@@ -695,6 +699,8 @@ class GrblDriver:
                 self._require_clear_limits(status, "Z")
                 if not status.get("wpos") or status["wpos"][2] is None:
                     raise GrblError("Для движения пера по Z нужны рабочие координаты Z и WCO")
+                if not self.pen.z_min <= status["wpos"][2] <= self.pen.z_max:
+                    raise GrblError("Текущая позиция Z вне границ профиля")
             self._exchange("G21")
             self._exchange("G90")
             self._exchange(command)
@@ -712,6 +718,8 @@ class GrblDriver:
                 wpos = status.get("wpos")
                 if not wpos or wpos[2] is None:
                     raise GrblError("Для проверки оси Z нужны достоверные рабочие координаты Z и WCO")
+                if not self.pen.z_min <= wpos[2] <= self.pen.z_max:
+                    raise GrblError("Текущая позиция Z вне границ профиля")
                 self._require_clear_limits(status, "Z")
                 match = re.search(r"Z(-?\d+)", command)
                 assert match is not None
@@ -776,6 +784,12 @@ class GrblDriver:
                 and (not status.get("wpos") or status["wpos"][2] is None)
             ):
                 raise GrblError("Для движения пера по Z нужны рабочие координаты Z и WCO")
+            if (
+                self.pen.mode == "custom"
+                and any(c.startswith("G") for c in (self.pen.custom_up, self.pen.custom_down))
+                and not self.pen.z_min <= status["wpos"][2] <= self.pen.z_max
+            ):
+                raise GrblError("Текущая позиция Z вне границ профиля")
             if not self.calibrated or self.pen.mode == "disabled":
                 raise GrblError("Перед заданием пройдите мастер калибровки пера")
             clean = validate_job(lines, start, self.bounds, self.pen)
