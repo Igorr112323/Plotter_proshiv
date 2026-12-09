@@ -404,3 +404,58 @@ def test_floating_xy_ignored_when_hard_limits_disabled(device: tuple[GrblDriver,
     driver.read_settings()
     driver.configure(Bounds(), PenConfig(mode="servo", up=10, down=40), False, no_limit_switches=True)
     driver.jog(1, 1, 100)  # user explicitly declares the pins unconnected
+
+
+def test_calibration_requires_observation_and_restores_only_same_port(
+    device: tuple[GrblDriver, FakeSerial], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.app.plotter.calibration import CalibrationWizard
+
+    driver, fake = device
+    driver.read_settings()
+    driver.zero_here()
+    wizard = CalibrationWizard()
+    with pytest.raises(GrblError, match="калибровки"):
+        driver.set_pen(True)
+    state = wizard.start(driver, "down")
+    assert state["candidates"] == list(grbl.PEN_CANDIDATES)
+    with pytest.raises(GrblError, match="наблюдать"):
+        wizard.finish(driver, "M5", "M3 S0")
+    for index, command in enumerate(grbl.PEN_CANDIDATES):
+        before = fake.writes.count((command + "\n").encode())
+        state = wizard.test(driver, index)
+        assert state["pending"] == command
+        assert fake.writes.count((command + "\n").encode()) == before + 1
+        with pytest.raises(GrblError, match="предыдущей"):
+            wizard.test(driver, index)
+        result = "up" if command == "M3 S255" else "down" if command == "M8" else "no_move"
+        wizard.observe(driver, result)
+    assert wizard.finish(driver, "M3 S255", "M8")["calibrated"]
+    driver.set_pen(True)
+    driver.set_pen(False)
+    assert fake.writes[-1] == b"M8\n"
+    driver.disconnect()
+    fresh = FakeSerial()
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fresh)
+    driver.connect("COM9")
+    wizard.restore(driver)
+    assert driver.calibrated and driver.pen.command(True) == "M3 S255"
+    assert fresh.writes == []  # restoration does not move the machine
+    driver.disconnect()
+    driver.connect("COM10")
+    wizard.restore(driver)
+    assert not driver.calibrated  # a different port cannot silently inherit calibration
+
+
+def test_terminal_presets_and_bounded_commands(device: tuple[GrblDriver, FakeSerial]) -> None:
+    driver, fake = device
+    assert "<Idle" in driver.terminal("?")[0]
+    assert "$21=0" in driver.terminal("$$")
+    assert driver.terminal("$I") == ["ok"]
+    assert driver.terminal("G92 X0 Y0") == ["ok"]
+    assert driver.terminal("G1 X10 Y10 F100") == ["ok"]
+    before = fake.writes[:]
+    for unsafe in ("G1 X300 Y1 F100", "G91", "$20=1", "M3 S2000", "G0 Z-99", "G0 X1\n$20=1"):
+        with pytest.raises(GrblError):
+            driver.terminal(unsafe)
+    assert not any(item == b"$20=1\n" for item in fake.writes[len(before) :])
