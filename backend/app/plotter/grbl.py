@@ -1,0 +1,672 @@
+"""Fail-closed GRBL transport. Coordinates are work coordinates, in millimetres.
+
+No command is sent by connect(). The controller can still reset electrically when a USB
+adapter opens; operators must keep the pen raised and verify the machine before use.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import math
+import re
+import socket
+import threading
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import serial
+from serial.tools import list_ports
+
+
+class GrblError(RuntimeError):
+    """Operator-facing GRBL error."""
+
+
+@dataclass(frozen=True)
+class Bounds:
+    min_x: float = 0
+    min_y: float = 0
+    max_x: float = 210
+    max_y: float = 297
+    max_feed: float = 5000
+
+    def check(self, x: float, y: float) -> None:
+        if not all(math.isfinite(v) for v in (x, y)) or not (
+            self.min_x <= x <= self.max_x and self.min_y <= y <= self.max_y
+        ):
+            raise GrblError(f"Точка X{x:.3f} Y{y:.3f} за границами рабочей области")
+
+
+@dataclass(frozen=True)
+class PenConfig:
+    mode: str = "disabled"  # disabled, servo, z
+    up: float = 0
+    down: float = 0
+    up_command: str = "m3"  # m3 or m5; m5 applies only to pen-up
+    z_min: float = -10
+    z_max: float = 10
+
+    def validate(self) -> None:
+        if self.mode not in {"disabled", "servo", "z"} or self.up_command not in {"m3", "m5"}:
+            raise GrblError("Неверный режим пера")
+        if not all(math.isfinite(v) for v in (self.up, self.down, self.z_min, self.z_max)):
+            raise GrblError("Значения калибровки должны быть конечными")
+        if self.z_min >= self.z_max:
+            raise GrblError("Неверные пределы оси Z")
+        if self.mode == "servo" and (not 0 <= self.up <= 1000 or not 0 <= self.down <= 1000):
+            raise GrblError("Значения серво должны быть в диапазоне 0–1000")
+        if self.mode == "z" and not (
+            self.z_min <= self.up <= self.z_max and self.z_min <= self.down <= self.z_max
+        ):
+            raise GrblError("Калибровка пера выходит за пределы оси Z")
+
+    def command(self, up: bool) -> str:
+        self.validate()
+        if self.mode == "disabled":
+            raise GrblError("Сначала настройте механизм пера")
+        if self.mode == "z":
+            return f"G0 Z{_fmt(self.up if up else self.down)}"
+        if up and self.up_command == "m5":
+            return "M5"
+        return f"M3 S{_fmt(self.up if up else self.down)}"
+
+
+def _fmt(value: float) -> str:
+    return f"{value:.4f}".rstrip("0").rstrip(".") or "0"
+
+
+def _vector(raw: str) -> tuple[float, float, float]:
+    try:
+        values = tuple(float(v) for v in raw.split(","))
+    except ValueError as exc:
+        raise GrblError("Некорректные координаты GRBL") from exc
+    if len(values) != 3 or not all(math.isfinite(v) for v in values):
+        raise GrblError("Некорректные координаты GRBL")
+    return values  # type: ignore[return-value]
+
+
+def parse_status(
+    line: str, wco: tuple[float | None, float | None, float | None] | None = None
+) -> dict[str, Any]:
+    if not line.startswith("<") or not line.endswith(">"):
+        raise GrblError("Некорректный ответ состояния GRBL")
+    parts = line[1:-1].split("|")
+    out: dict[str, Any] = {
+        "state": parts[0],
+        "mpos": None,
+        "wpos": None,
+        "wco": wco,
+        "feed": None,
+        "spindle": None,
+        "pins": "",
+    }
+    for part in parts[1:]:
+        key, sep, value = part.partition(":")
+        if not sep:
+            continue
+        if key in {"MPos", "WPos", "WCO"}:
+            out[key.lower()] = _vector(value)
+        elif key == "FS":
+            try:
+                feed, spindle = (float(x) for x in value.split(","))
+            except ValueError as exc:
+                raise GrblError("Некорректный ответ FS от GRBL") from exc
+            if not math.isfinite(feed) or not math.isfinite(spindle):
+                raise GrblError("Некорректный ответ FS от GRBL")
+            out["feed"], out["spindle"] = feed, spindle
+        elif key == "Pn":
+            out["pins"] = value
+    mpos, wpos, offset = out["mpos"], out["wpos"], out["wco"]
+    if mpos and wpos:
+        out["wco"] = tuple(m - w for m, w in zip(mpos, wpos, strict=True))
+    elif mpos and offset:
+        out["wpos"] = tuple(m - off if off is not None else None for m, off in zip(mpos, offset, strict=True))
+    return out
+
+
+def parse_settings(lines: list[str]) -> dict[int, float]:
+    result: dict[int, float] = {}
+    for line in lines:
+        match = re.fullmatch(r"\$(\d+)\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(?:\(.*\))?", line.strip())
+        if match:
+            value = float(match[2])
+            if math.isfinite(value):
+                result[int(match[1])] = value
+    return result
+
+
+def list_serial_ports() -> list[dict[str, str]]:
+    return [{"port": p.device, "description": p.description} for p in list_ports.comports()]
+
+
+class _BluetoothSocket:
+    def __init__(self, address: str, channel: int) -> None:
+        if not re.fullmatch(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}", address) or not 1 <= channel <= 30:
+            raise GrblError("Укажите MAC-адрес Bluetooth и RFCOMM-канал 1–30")
+        if not hasattr(socket, "AF_BLUETOOTH") or not hasattr(socket, "BTPROTO_RFCOMM"):
+            raise GrblError("RFCOMM недоступен в этой системе; используйте виртуальный COM-порт")
+        self.sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+        try:
+            self.sock.settimeout(5)
+            self.sock.connect((address, channel))
+            self.sock.settimeout(0.1)
+        except OSError:
+            self.sock.close()
+            raise
+
+    def read(self, size: int) -> bytes:
+        try:
+            data = self.sock.recv(size)
+        except TimeoutError:
+            return b""
+        if not data:
+            raise GrblError("Bluetooth-соединение закрыто")
+        return data
+
+    def write(self, data: bytes) -> int:
+        self.sock.sendall(data)
+        return len(data)
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+def _open_serial(port: str, baud: int) -> Any:
+    # Configure modem control before opening; no GRBL commands or settings are sent.
+    device = serial.Serial(
+        port=None, baudrate=baud, timeout=0.1, write_timeout=1, bytesize=8, parity="N", stopbits=1
+    )
+    device.dtr = False
+    device.rts = False
+    device.port = port
+    device.open()
+    device.reset_input_buffer()
+    return device
+
+
+_WORDS = re.compile(r"([A-Z])([+-]?(?:\d+(?:\.\d*)?|\.\d+))")
+
+
+def validate_job(lines: list[str], start: tuple[float, float], bounds: Bounds, pen: PenConfig) -> list[str]:
+    """Accept only an auditable absolute-mm subset; reject modal/coordinate-system tricks."""
+    if not lines or len(lines) > 100000:
+        raise GrblError("Задание пусто или слишком велико")
+    bounds.check(*start)
+    pen.validate()
+    x, y = start
+    result: list[str] = []
+    for index, source in enumerate(lines, 1):
+        line = source.strip().upper()
+        if not line or line.startswith(";"):
+            continue
+        if (
+            len(line.encode("ascii", "ignore")) > 100
+            or not line.isascii()
+            or any(ch in line for ch in "\r\n()$!~?")
+        ):
+            raise GrblError(f"Недопустимая строка {index}")
+        compact = line.replace(" ", "")
+        words = _WORDS.findall(compact)
+        if not words or "".join(k + v for k, v in words) != compact:
+            raise GrblError(f"Некорректная строка {index}")
+        if len({key for key, _ in words}) != len(words):
+            raise GrblError(f"Повтор параметра в строке {index}")
+        values = {key: float(value) for key, value in words}
+        if not all(math.isfinite(v) for v in values.values()):
+            raise GrblError(f"Некорректное число в строке {index}")
+        code = words[0][0]
+        command = values[code]
+        if code == "G" and command in (90, 21) and len(words) == 1:
+            pass
+        elif code == "G" and command in (0, 1) and set(values) <= {"G", "X", "Y", "Z", "F"}:
+            if "F" in values and not 0 < values["F"] <= bounds.max_feed:
+                raise GrblError(f"Недопустимая скорость в строке {index}")
+            if "Z" in values:
+                if (
+                    "X" in values
+                    or "Y" in values
+                    or command != 0
+                    or pen.mode != "z"
+                    or values["Z"] not in (pen.up, pen.down)
+                ):
+                    raise GrblError(f"Недопустимое движение Z в строке {index}")
+            else:
+                if "X" not in values and "Y" not in values:
+                    raise GrblError(f"Нет координат в строке {index}")
+                x, y = values.get("X", x), values.get("Y", y)
+                bounds.check(x, y)
+        elif (
+            code == "M"
+            and command == 5
+            and set(values) == {"M"}
+            and pen.mode == "servo"
+            and pen.up_command == "m5"
+        ) or (
+            code == "M"
+            and command == 3
+            and set(values) == {"M", "S"}
+            and pen.mode == "servo"
+            and values["S"] in (pen.up, pen.down)
+        ):
+            pass
+        else:
+            raise GrblError(f"Неподдерживаемая команда в строке {index}: {line}")
+        result.append(line)
+    if not result:
+        raise GrblError("Задание не содержит команд")
+    return result
+
+
+class GrblDriver:
+    """One connection, one command reader, realtime controls may interrupt a running job."""
+
+    def __init__(self, *, timeout: float = 3.0) -> None:
+        self.device: Any = None
+        self.timeout = timeout
+        self.bounds = Bounds()
+        self.pen = PenConfig()
+        self.homing_enabled = False
+        self._io = threading.RLock()
+        self._write_lock = threading.Lock()
+        self._state_lock = threading.RLock()
+        self._abort = threading.Event()
+        self._paused = threading.Event()
+        self._running = False
+        self._desynced = False
+        self._rx = bytearray()
+        self._wco: tuple[float | None, float | None, float | None] | None = None
+        self._status: dict[str, Any] | None = None
+        self._job: dict[str, Any] = {"state": "idle", "total": 0, "acked": 0, "error": None}
+
+    def connect(self, port: str, baud: int = 115200, *, transport: str = "serial", channel: int = 1) -> None:
+        with self._io:
+            if self.device is not None:
+                raise GrblError("Сначала отключите текущее устройство")
+            if not port.strip() or any(c in port for c in "\r\n\x00") or not 1200 <= baud <= 1000000:
+                raise GrblError("Неверный порт или скорость")
+            try:
+                if transport == "serial":
+                    self.device = _open_serial(port, baud)
+                elif transport == "bluetooth":
+                    self.device = _BluetoothSocket(port, channel)
+                else:
+                    raise GrblError("Неизвестный транспорт")
+            except (OSError, serial.SerialException) as exc:
+                raise GrblError(f"Не удалось открыть порт: {exc}") from exc
+            self._rx.clear()
+            self._wco = None
+            self._status = None
+            self._desynced = False
+            self._abort.clear()
+            self._paused.clear()
+            self._job = {"state": "idle", "total": 0, "acked": 0, "error": None}
+
+    def disconnect(self) -> None:
+        if self._running:
+            self.stop()
+        with self._io, self._write_lock:
+            if self.device is not None:
+                self.device.close()
+                self.device = None
+            self._wco = None
+            self._status = None
+            self._rx.clear()
+
+    def _write(self, data: bytes, *, job: bool = False) -> None:
+        with self._write_lock:
+            if self.device is None:
+                raise GrblError("Плоттер не подключён")
+            if job and self._abort.is_set():
+                raise GrblError("Задание остановлено")
+            try:
+                if self.device.write(data) != len(data):
+                    raise GrblError("Неполная отправка данных в плоттер")
+            except (OSError, serial.SerialException) as exc:
+                self._desynced = True
+                raise GrblError(f"Ошибка передачи: {exc}") from exc
+
+    def _line(self, deadline: float) -> str:
+        while time.monotonic() < deadline:
+            if self._abort.is_set() and self._running:
+                raise GrblError("Задание остановлено")
+            if b"\n" in self._rx:
+                data, _, rest = self._rx.partition(b"\n")
+                self._rx = bytearray(rest)
+                line = data.decode("ascii", errors="replace").strip()
+                if line:
+                    return line
+                continue
+            try:
+                data = self.device.read(256)
+            except (OSError, serial.SerialException) as exc:
+                self._desynced = True
+                raise GrblError(f"Ошибка чтения: {exc}") from exc
+            self._rx.extend(data)
+            if len(self._rx) > 65536:
+                self._desynced = True
+                raise GrblError("Слишком длинный ответ устройства")
+        self._desynced = True
+        raise GrblError("Плоттер не ответил вовремя; переподключите устройство")
+
+    def _handle(self, line: str) -> str:
+        if line.startswith("<") and line.endswith(">"):
+            status = parse_status(line, self._wco)
+            with self._state_lock:
+                self._status = status
+                self._wco = status["wco"]
+            return "status"
+        if line.upper().startswith("ALARM"):
+            self._wco = None
+            self._desynced = True
+            raise GrblError(f"Авария плоттера: {line}")
+        if line.lower().startswith("error:"):
+            raise GrblError(f"Ошибка GRBL: {line}")
+        if line.lower() == "ok":
+            return "ok"
+        return "other"
+
+    def _check_ready(self) -> None:
+        if self.device is None:
+            raise GrblError("Плоттер не подключён")
+        if self._desynced:
+            raise GrblError("Связь рассинхронизирована: остановите и переподключите плоттер")
+        if self._running:
+            raise GrblError("Дождитесь завершения задания")
+
+    def _exchange(self, command: str, *, timeout: float | None = None, job: bool = False) -> list[str]:
+        if not command.isascii() or any(c in command for c in "\r\n") or len(command) > 100:
+            raise GrblError("Недопустимая команда")
+        self._write((command + "\n").encode("ascii"), job=job)
+        lines = []
+        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
+        while True:
+            line = self._line(deadline)
+            kind = self._handle(line)
+            if kind == "ok":
+                return lines
+            if kind == "other":
+                lines.append(line)
+
+    def send_line(self, line: str) -> list[str]:
+        """Send a validated line; unsafe raw modal commands are deliberately not accepted."""
+        with self._io:
+            self._check_ready()
+            status = self._status_locked()
+            x, y = self._idle_xy(status)
+            clean = validate_job([line], (x, y), self.bounds, self.pen)
+            self._exchange("G21")
+            self._exchange("G90")
+            return self._exchange(clean[0])
+
+    def _status_locked(self) -> dict[str, Any]:
+        self._write(b"?", job=self._running)
+        deadline = time.monotonic() + self.timeout
+        while True:
+            line = self._line(deadline)
+            if self._handle(line) == "status":
+                assert self._status is not None
+                return dict(self._status)
+
+    def status(self) -> dict[str, Any]:
+        if self._running:
+            return self.snapshot()
+        with self._io:
+            self._check_ready()
+            self._status_locked()
+            return self.snapshot()
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._state_lock:
+            return {
+                "connected": self.device is not None,
+                "status": self._status,
+                "job": dict(self._job),
+                "desynced": self._desynced,
+            }
+
+    @staticmethod
+    def _idle_xy(status: dict[str, Any]) -> tuple[float, float]:
+        if status["state"].lower() != "idle":
+            raise GrblError(f"Плоттер не в состоянии Idle: {status['state']}")
+        wpos = status.get("wpos")
+        if not wpos or wpos[0] is None or wpos[1] is None:
+            raise GrblError("Рабочая позиция неизвестна: запросите WCO или установите ноль здесь")
+        return float(wpos[0]), float(wpos[1])
+
+    def read_settings(self) -> dict[int, float]:
+        with self._io:
+            self._check_ready()
+            return parse_settings(self._exchange("$$"))
+
+    def write_setting(self, number: int, value: float) -> None:
+        # Bounds cover documented GRBL settings; unknown and non-finite values are rejected.
+        ranges: dict[int, tuple[float, float]] = {
+            0: (1, 255),
+            1: (0, 255),
+            2: (0, 7),
+            3: (0, 7),
+            4: (0, 1),
+            5: (0, 1),
+            6: (0, 1),
+            10: (0, 3),
+            11: (0, 1000),
+            12: (0, 1000),
+            13: (0, 1),
+            20: (0, 1),
+            21: (0, 1),
+            22: (0, 1),
+            23: (0, 7),
+            24: (0.001, 100000),
+            25: (0.001, 100000),
+            26: (0, 10000),
+            27: (0, 1000),
+            30: (0, 100000),
+            31: (0, 100000),
+            32: (0, 1),
+            **{n: (0.001, 100000) for n in (100, 101, 102, 110, 111, 112, 120, 121, 122, 130, 131, 132)},
+        }
+        integer = {0, 1, 2, 3, 4, 5, 6, 10, 13, 20, 21, 22, 23, 26, 32}
+        if (
+            number not in ranges
+            or not math.isfinite(value)
+            or not ranges[number][0] <= value <= ranges[number][1]
+            or (number in integer and value != int(value))
+        ):
+            raise GrblError("Номер настройки или значение вне допустимого диапазона")
+        with self._io:
+            self._check_ready()
+            status = self._status_locked()
+            if status["state"].lower() != "idle":
+                raise GrblError("Менять настройки можно только в состоянии Idle")
+            self._exchange(f"${number}={_fmt(value)}")
+
+    def configure(self, bounds: Bounds, pen: PenConfig, homing_enabled: bool) -> None:
+        values = (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y, bounds.max_feed)
+        if (
+            not all(math.isfinite(v) for v in values)
+            or bounds.min_x >= bounds.max_x
+            or bounds.min_y >= bounds.max_y
+            or not 0 < bounds.max_feed <= 100000
+        ):
+            raise GrblError("Неверные границы листа или максимальная скорость")
+        bounds.check(0, 0)
+        pen.validate()
+        with self._io:
+            if self._running:
+                raise GrblError("Нельзя менять профиль во время задания")
+            self.bounds, self.pen, self.homing_enabled = bounds, pen, homing_enabled
+
+    def zero_here(self) -> None:
+        with self._io:
+            self._check_ready()
+            status = self._status_locked()
+            if status["state"].lower() != "idle" or status["mpos"] is None:
+                raise GrblError("Для установки нуля нужны Idle и машинные координаты MPos")
+            self._exchange("G21")
+            self._exchange("G92 X0 Y0")
+            mpos = status["mpos"]
+            z = self._wco[2] if self._wco else None
+            self._wco = (mpos[0], mpos[1], z)
+            self._status = None
+
+    def jog(self, dx: float, dy: float, feed: float) -> None:
+        if not all(math.isfinite(v) for v in (dx, dy, feed)) or not 0 < feed <= self.bounds.max_feed:
+            raise GrblError("Неверная скорость или шаг перемещения")
+        with self._io:
+            self._check_ready()
+            x, y = self._idle_xy(self._status_locked())
+            target_x, target_y = x + dx, y + dy
+            self.bounds.check(target_x, target_y)
+            self._exchange("G21")
+            self._exchange("G90")
+            self._exchange(f"G1 X{_fmt(target_x)} Y{_fmt(target_y)} F{_fmt(feed)}")
+
+    def return_to_zero(self) -> None:
+        with self._io:
+            self._check_ready()
+            self._idle_xy(self._status_locked())
+            self.bounds.check(0, 0)
+            self._exchange("G21")
+            self._exchange("G90")
+            self._exchange("G0 X0 Y0")
+
+    def set_pen(self, up: bool) -> None:
+        command = self.pen.command(up)
+        with self._io:
+            self._check_ready()
+            self._idle_xy(self._status_locked())
+            self._exchange("G21")
+            self._exchange("G90")
+            self._exchange(command)
+
+    def home(self) -> None:
+        if not self.homing_enabled:
+            raise GrblError("Homing отключён в профиле; сначала включите его вручную")
+        with self._io:
+            self._check_ready()
+            self._exchange("$H", timeout=120)
+            self._wco = None
+            self._status = None
+
+    def start_stream(self, lines: list[str]) -> None:
+        with self._io:
+            self._check_ready()
+            start = self._idle_xy(self._status_locked())
+            clean = validate_job(lines, start, self.bounds, self.pen)
+            if self.pen.mode == "disabled":
+                raise GrblError("Перед заданием настройте подъём пера")
+            self._abort.clear()
+            self._paused.clear()
+            with self._state_lock:
+                self._running = True
+                self._job = {"state": "running", "total": len(clean), "acked": 0, "error": None}
+            threading.Thread(
+                target=self._stream_worker, args=(clean,), daemon=True, name="grbl-stream"
+            ).start()
+
+    def _stream_worker(self, lines: list[str]) -> None:
+        from collections import deque
+
+        try:
+            with self._io:
+                self._exchange("G21", job=True)
+                self._exchange("G90", job=True)
+                pending: deque[int] = deque()
+                index = 0
+                last_poll = time.monotonic()
+                while index < len(lines) or pending:
+                    if self._abort.is_set():
+                        raise GrblError("Задание остановлено")
+                    while not self._paused.is_set() and index < len(lines) and len(pending) < 4:
+                        payload = (lines[index] + "\n").encode("ascii")
+                        if pending and sum(pending) + len(payload) > 120:
+                            break
+                        self._write(payload, job=True)
+                        pending.append(len(payload))
+                        index += 1
+                    if self._paused.is_set() and not pending:
+                        time.sleep(0.05)
+                        continue
+                    if time.monotonic() - last_poll > 0.5:
+                        self._write(b"?", job=True)
+                        last_poll = time.monotonic()
+                    line = self._line(time.monotonic() + (120 if self._paused.is_set() else self.timeout))
+                    kind = self._handle(line)
+                    if kind == "ok":
+                        if not pending:
+                            self._desynced = True
+                            raise GrblError("Неожиданный ответ ok; соединение рассинхронизировано")
+                        pending.popleft()
+                        with self._state_lock:
+                            self._job["acked"] += 1
+                self._wait_idle(job=True)
+                self._exchange(self.pen.command(True), job=True)
+                self._wait_idle(job=True)
+                self.bounds.check(0, 0)
+                self._exchange("G0 X0 Y0", job=True)
+                self._wait_idle(job=True)
+                with self._state_lock:
+                    self._job["state"] = "completed"
+        except (GrblError, OSError, serial.SerialException) as exc:
+            # A buffer can already contain motion when an error arrives. Stop it, never return home.
+            with self._write_lock:
+                if not self._abort.is_set() and self.device is not None:
+                    self._abort.set()
+                    with contextlib.suppress(OSError, serial.SerialException):
+                        self.device.write(b"\x18")
+            self._desynced = True
+            self._wco = None
+            self._status = None
+            with self._state_lock:
+                self._job["state"] = "stopped" if str(exc) == "Задание остановлено" else "error"
+                self._job["error"] = str(exc)
+        finally:
+            with self._state_lock:
+                self._running = False
+            self._paused.clear()
+
+    def _wait_idle(self, *, job: bool) -> None:
+        # ok acknowledges buffering, not completion. Do not return to zero until motion finishes.
+        deadline = time.monotonic() + 600
+        while time.monotonic() < deadline:
+            status = self._status_locked()
+            if status["state"].lower() == "idle":
+                self._idle_xy(status)
+                return
+            if status["state"].lower().startswith(("alarm", "door")):
+                raise GrblError(f"Плоттер остановлен: {status['state']}")
+            time.sleep(0.1)
+        raise GrblError("Истекло время ожидания завершения движения")
+
+    def pause(self) -> None:
+        if not self._running or self._abort.is_set():
+            raise GrblError("Нет выполняемого задания")
+        self._paused.set()
+        self._write(b"!")
+        with self._state_lock:
+            self._job["state"] = "paused"
+
+    def resume(self) -> None:
+        if not self._running or not self._paused.is_set() or self._abort.is_set():
+            raise GrblError("Задание не на паузе")
+        self._write(b"~")
+        self._paused.clear()
+        with self._state_lock:
+            self._job["state"] = "running"
+
+    def stop(self) -> None:
+        with self._write_lock:
+            if self.device is None:
+                raise GrblError("Плоттер не подключён")
+            self._abort.set()
+            self._desynced = True
+            self._wco = None
+            self._status = None
+            try:
+                self.device.write(b"\x18")
+            except (OSError, serial.SerialException) as exc:
+                raise GrblError(f"Не удалось отправить остановку: {exc}") from exc
+        with self._state_lock:
+            if not self._running:
+                self._job["state"] = "stopped"
