@@ -934,3 +934,151 @@ def test_provisional_sheet_sender_stops_after_error(device: tuple[GrblDriver, Fa
     assert "error:20" in sender.snapshot()["error"] and "неподдерживаемая" in sender.snapshot()["error"]
     assert b"G1 X6.00 Y6.00 F1000\n" not in fake.writes
     assert driver.snapshot()["pen_state"] == "unknown"
+
+
+def test_editor_preflight_rejects_missing_text_pen_and_wrong_port(
+    device: tuple[GrblDriver, FakeSerial], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, datetime
+
+    from backend.app.models.editor import EditorDocument
+    from backend.app.plotter.sheet_calibration import Corners, MachinePoint, SheetCalibration
+    from backend.app.plotter.sheet_sender import preflight_editor_job
+    from backend.app.services.handwriting import editor_export
+
+    driver, fake = device
+    driver.read_settings()
+    cal = SheetCalibration(
+        sheetWidthMm=210,
+        sheetHeightMm=297,
+        port="COM9",
+        createdAt=datetime.now(UTC),
+        corners=Corners(
+            bl=MachinePoint(x=1, y=1),
+            br=MachinePoint(x=211, y=1),
+            tl=MachinePoint(x=1, y=298),
+            tr=MachinePoint(x=211, y=298),
+        ),
+    )
+    doc = EditorDocument.model_validate(
+        {"activePageId": "p", "pages": [{"id": "p", "name": "P", "guides": [], "layers": []}]}
+    )
+    with pytest.raises(GrblError, match="калибровку пера"):
+        preflight_editor_job(driver, cal, doc)
+    driver.install_calibration("G1 Z0 F8000", "G1 Z5 F8000")
+    with pytest.raises(GrblError, match="текст"):
+        preflight_editor_job(driver, cal, doc)
+    with pytest.raises(GrblError, match="другому порту"):
+        preflight_editor_job(driver, cal.model_copy(update={"port": "COM10"}), doc)
+    doc = EditorDocument.model_validate(
+        {
+            "activePageId": "p",
+            "pages": [
+                {
+                    "id": "p",
+                    "name": "P",
+                    "guides": [],
+                    "layers": [
+                        {
+                            "id": "t",
+                            "name": "T",
+                            "type": "text",
+                            "visible": True,
+                            "locked": False,
+                            "x": 10,
+                            "baseline": 20,
+                            "width": 100,
+                            "text": "Привет",
+                            "profileId": "p",
+                            "xHeight": 2,
+                            "ascender": 2,
+                            "descender": 1,
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    monkeypatch.setattr(
+        editor_export,
+        "editor_page_strokes",
+        lambda page, include_guides: [editor_export.EditorStrokes("t", [[(1, 1), (2, 2)]], "Привет")],
+    )
+    before = len(fake.writes)
+    plan = preflight_editor_job(driver, cal, doc)
+    assert plan[0:3] == ["G21", "G90", "G1 Z0 F8000"]
+    assert fake.writes[before:] == []
+
+
+def test_provisional_sender_pause_resume_waits_for_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.plotter.sheet_sender import SheetSender
+
+    class MovingFake(FakeSerial):
+        def __init__(self) -> None:
+            super().__init__()
+            self.busy = True
+
+        def write(self, data: bytes) -> int:
+            if data == b"?" and self.busy and not self.held:
+                with self.lock:
+                    self.writes.append(data)
+                    self.emit(b"<Run|MPos:20,20,0|WCO:0,0,0>\n")
+                return 1
+            result = super().write(data)
+            if data == b"~":
+                self.busy = False
+            return result
+
+    fake = MovingFake()
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fake)
+    driver = GrblDriver(timeout=0.3)
+    driver.connect("COM9")
+    sender = SheetSender(driver)
+    try:
+        sender.start(["G21", "G90", "G1 Z0 F8000", "G0 X1.00 Y1.00 F5000", "G1 Z5 F8000", "G1 Z0 F8000"])
+        deadline = time.monotonic() + 2
+        while b"G1 Z0 F8000\n" not in fake.writes and time.monotonic() < deadline:
+            time.sleep(0.01)
+        sender.pause()
+        assert sender.snapshot()["state"] == "paused" and driver.snapshot()["hold_confirmed"]
+        assert b"G0 X1.00 Y1.00 F5000\n" not in fake.writes
+        sender.resume()
+        assert sender._thread is not None
+        sender._thread.join(3)
+        assert sender.snapshot()["state"] == "completed"
+        assert b"~" in fake.writes
+    finally:
+        driver.disconnect()
+
+
+def test_provisional_sender_stop_confirms_hold_and_sends_no_reset(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.plotter.sheet_sender import SheetSender
+
+    class MovingFake(FakeSerial):
+        def write(self, data: bytes) -> int:
+            if data == b"?" and not self.held:
+                with self.lock:
+                    self.writes.append(data)
+                    self.emit(b"<Run|MPos:20,20,0|WCO:0,0,0>\n")
+                return 1
+            return super().write(data)
+
+    fake = MovingFake()
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fake)
+    driver = GrblDriver(timeout=0.3)
+    driver.connect("COM9")
+    sender = SheetSender(driver)
+    try:
+        sender.start(["G21", "G90", "G1 Z0 F8000", "G0 X1.00 Y1.00 F5000"])
+        deadline = time.monotonic() + 2
+        while b"G1 Z0 F8000\n" not in fake.writes and time.monotonic() < deadline:
+            time.sleep(0.01)
+        sender.stop()
+        assert sender._thread is not None
+        sender._thread.join(2)
+        assert sender.snapshot()["state"] == "stopped"
+        assert driver.snapshot()["hold_confirmed"] and driver.snapshot()["pen_state"] == "unknown"
+        assert b"!" in fake.writes and b"~" not in fake.writes and b"\x18" not in fake.writes
+        assert b"G0 X1.00 Y1.00 F5000\n" not in fake.writes
+    finally:
+        driver.disconnect()
