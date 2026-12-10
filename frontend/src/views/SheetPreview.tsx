@@ -12,7 +12,7 @@ export function SheetPreview() {
   const current = preview?.document === editor ? preview : null;
   return <section className="rounded-card border border-hairline bg-surface p-5 shadow-card">
     <h2 className="text-lg font-semibold">Предпросмотр страницы A4</h2>
-    <p className="mt-2 text-xs text-warning">Это только офлайн-превью; соответствие физическому листу не проверено, печать отключена.</p>
+    <p className="mt-2 text-xs text-warning">Это только офлайн-превью; соответствие физическому листу не проверено.</p>
     {error && <p role="alert" className="mt-2 text-xs text-warning">{error}</p>}
     <button className="mt-3 rounded-lg border border-hairline px-3 py-2 text-sm disabled:opacity-40" disabled={busy} onClick={() => {
       setBusy(true); setError(''); const doc = editor;

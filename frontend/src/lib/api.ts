@@ -87,6 +87,7 @@ export type SheetState = {
   draft: null | {width: number; height: number; port: string; corners: Partial<Record<SheetCorner, {x: number; y: number}>>; errors: string[]; fit?: null | {fits:boolean; angleDegrees:number; widthMm:number; heightMm:number}; session_valid: boolean};
 };
 export type CalibrationState = { initial: 'up' | 'down' | 'unknown' | null; next_index: number; pending: string | null; candidates: string[]; observations: {command: string; result: string}[] };
+export type SheetJobStatus = {state: string; sent: number; total: number; stroke: number; strokes: number; error: string | null; pen_at_stop?: 'up' | 'down' | 'unknown'};
 export type PlotterSnapshot = {
   connected: boolean; desynced: boolean; report_mm_verified: boolean; pen_calibrated: boolean; pen_state: 'up' | 'down' | 'unknown'; hold_confirmed: boolean; log: string[]; no_limit_switches: boolean; settings: Record<string, number>; pen_commands: {up: string; down: string} | null; pen_z_bounds: {min: number; max: number};
   status: { state: string; mpos: Array<number | null> | null; mpos_derived: boolean; wpos: Array<number | null> | null; feed: number | null; spindle: number | null; pins: string } | null;
@@ -102,6 +103,13 @@ export const api = {
   selectPhotoReuse: (id: string) => request<{ explicit_reuse: boolean }>(`/api/handwriting/profiles/${encodeURIComponent(id)}/select-reuse`, { method: 'POST' }),
 
   plotterSheetPreview: (editor: EditorDocument) => request<{page_id: string; strokes: number[][][]; work_offsets: number[][][] | null}>('/api/plotter/sheet/preview', {method:'POST', body:JSON.stringify({editor})}),
+  plotterSheetPrepare: (editor: EditorDocument) => request<{prepared:boolean}>('/api/plotter/sheet/prepare', {method:'POST', body:JSON.stringify({editor})}),
+  plotterSheetConfirm: () => request<SheetJobStatus>('/api/plotter/sheet/confirm', {method:'POST', body:JSON.stringify({confirmed:true})}),
+  plotterSheetCancel: () => request<{prepared:boolean}>('/api/plotter/sheet/cancel', {method:'POST'}),
+  plotterSheetJob: () => request<SheetJobStatus>('/api/plotter/sheet/job'),
+  plotterSheetPause: () => request<SheetJobStatus>('/api/plotter/pause', {method:'POST'}),
+  plotterSheetResume: () => request<SheetJobStatus>('/api/plotter/resume', {method:'POST'}),
+  plotterSheetRaise: () => request<SheetJobStatus>('/api/plotter/sheet/raise-after-stop', {method:'POST', body:JSON.stringify({confirmed:true})}),
   plotterSheet: () => request<SheetState>('/api/plotter/sheet'),
   plotterSheetStart: () => request<SheetState>('/api/plotter/sheet/start', {method:'POST', body:JSON.stringify({width:210, height:297})}),
   plotterSheetJog: (x: number, y: number) => request<SheetState>('/api/plotter/sheet/jog', {method:'POST', body:JSON.stringify({x,y})}),
