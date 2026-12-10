@@ -32,6 +32,26 @@ describe('Панель GRBL', () => {
     expect(mock.plotterJog).not.toHaveBeenCalled();
     confirm.mockRestore();
   });
+  it('показывает открытый порт отдельно от ответа Hold и не запускает калибровку', async () => {
+    mock.plotterSnapshot.mockReset();
+    mock.plotterSnapshot.mockResolvedValue({ ...ready, status: { state: 'Hold:0', mpos: [512.08, 1.2, 0], mpos_derived: false, wpos: null, feed: 0, spindle: 0, pins: 'XY' } });
+    render(<PlotterView />);
+    await waitFor(() => expect(screen.getByText(/COM\/транспорт открыт · получен ответ контроллера/)).toBeInTheDocument());
+    expect(screen.getByText('Hold:0')).toBeInTheDocument();
+    expect(screen.getAllByText(/В очереди могут оставаться движения/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/машинная позиция XY вне диапазона/)).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Калибровать лист'})).toBeDisabled();
+    expect(screen.getByRole('button', {name: 'Нет'})).toBeDisabled();
+    expect(mock.plotterCalibrationStart).not.toHaveBeenCalled();
+    expect(mock.plotterJog).not.toHaveBeenCalled();
+    expect(mock.plotterStatus).not.toHaveBeenCalled();
+  });
+  it('не выдаёт открытие порта за подтверждённый ответ контроллера', async () => {
+    mock.plotterSnapshot.mockReset(); mock.plotterSnapshot.mockResolvedValue(ready);
+    render(<PlotterView />);
+    await waitFor(() => expect(screen.getByText(/COM\/транспорт открыт · ответ состояния ещё не получен/)).toBeInTheDocument());
+    expect(screen.getAllByText(/Состояние контроллера ещё не получено/).length).toBeGreaterThan(0);
+  });
   it('проверяет кандидаты по одному и показывает ответ терминала', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     mock.plotterSnapshot.mockReset(); mock.plotterSnapshot.mockResolvedValue(ready);

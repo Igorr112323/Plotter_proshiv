@@ -6,7 +6,7 @@ const directions = ['левому нижнему', 'правому нижнем�
 const coords: Record<SheetCorner, [number, number]> = {br:[190, 277], bl:[20,277], tl:[20,20], tr:[190,20]};
 const button = 'rounded-lg border border-hairline bg-surface px-3 py-2 text-sm hover:bg-app disabled:opacity-40';
 
-export function SheetWizard({connected, ready, penCalibrated, onJogDone, onStateChange}: {connected: boolean; ready: boolean; penCalibrated: boolean; onJogDone?: () => Promise<void>; onStateChange?: (sheet: SheetState) => void}) {
+export function SheetWizard({connected, ready, reason, penCalibrated, onJogDone, onStateChange}: {connected: boolean; ready: boolean; reason?: string; penCalibrated: boolean; onJogDone?: () => Promise<void>; onStateChange?: (sheet: SheetState) => void}) {
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [step, setStep] = useState(1);
   const [chosen, setChosen] = useState<SheetCorner | null>(null);
@@ -26,6 +26,7 @@ export function SheetWizard({connected, ready, penCalibrated, onJogDone, onState
   return <section className="rounded-card border border-hairline bg-surface p-5 shadow-card" aria-label="Калибровка листа">
     <h2 className="text-lg font-semibold">Калибровка листа</h2>
     <p className="mt-2 text-xs text-secondary">{sheet?.saved ? `Калибровка: готова · лист ${sheet.saved.sheetWidthMm}×${sheet.saved.sheetHeightMm} · от ${date} · ${sheet.saved.port}` : 'Калибровка: не выполнена'}</p>
+    {!ready && reason && <p className="mt-2 text-xs text-warning">{reason}</p>}
     {error && <p role="alert" className="mt-2 text-sm text-warning">{error}</p>}
     {!draft && <button className={`${button} mt-3`} disabled={!ready || busy} title={!ready ? 'Подключите плоттер и проверьте отчёт в миллиметрах' : ''} onClick={() => void run(api.plotterSheetStart)}>Калибровать лист</button>}
     {draft && <div className="mt-4 space-y-3">
@@ -38,7 +39,7 @@ export function SheetWizard({connected, ready, penCalibrated, onJogDone, onState
       {!penCalibrated && <p className="text-xs text-warning">Для перемещения сначала выполните калибровку пера Z0/Z5.</p>}
       <label className="block text-xs">Шаг, мм <select className="rounded border border-hairline p-1" value={step} onChange={e => setStep(Number(e.target.value))}><option value={0.1}>0.1</option><option value={1}>1</option><option value={10}>10</option></select></label>
       <div className="flex gap-2">{([['↑',0,step],['↓',0,-step],['←',-step,0],['→',step,0]] as const).map(([v,x,y]) => <button className={button} key={v} disabled={!validDraft || !ready || !penCalibrated || busy} title={!penCalibrated ? 'Сначала калибруйте перо' : 'Перемещение в пределах проверенных границ'} aria-label={`Перемещение ${v}`} onClick={() => void run(async () => { const result = await api.plotterSheetJog(x,y); await onJogDone?.(); return result; })}>{v}</button>)}</div>
-      {current && <button className={`${button} w-full`} disabled={!validDraft || busy} onClick={() => {if (window.confirm(current === 'bl' ? 'Перо поднято и находится у левого нижнего угла? Команда G92 установит здесь рабочий ноль XY.' : 'Подтвердите: перо поднято и находится у нужного угла.')) void run(async () => {const result = await api.plotterSheetCapture(current); setChosen(null); return result;});}}>{current === 'bl' ? 'Это левый нижний угол' : 'Запомнить угол'}</button>}
+      {current && <button className={`${button} w-full`} disabled={!validDraft || !ready || busy} onClick={() => {if (window.confirm(current === 'bl' ? 'Перо поднято и находится у левого нижнего угла? Команда G92 установит здесь рабочий ноль XY.' : 'Подтвердите: перо поднято и находится у нужного угла.')) void run(async () => {const result = await api.plotterSheetCapture(current); setChosen(null); return result;});}}>{current === 'bl' ? 'Это левый нижний угол' : 'Запомнить угол'}</button>}
       <div className="flex flex-wrap gap-2">{order.filter(c => !!draft.corners[c]).map(c => <button key={c} className={button} disabled={!validDraft || busy} onClick={() => setChosen(c)}>Перезаписать {c.toUpperCase()}</button>)}</div>
       {draft.fit && <p className="text-xs">Поворот {draft.fit.angleDegrees.toFixed(1)}° · габариты {draft.fit.widthMm.toFixed(1)}×{draft.fit.heightMm.toFixed(1)} мм · {draft.fit.fits ? 'в пределах 300×300' : 'вне пределов'}</p>}
       {draft.errors.map(e => <p key={e} className="text-xs text-warning">{e}</p>)}
