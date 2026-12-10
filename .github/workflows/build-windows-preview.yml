@@ -44,7 +44,7 @@ jobs:
           npx vite build --config vite.preview.config.ts
 
       - name: Run preview unit tests
-        run: pytest tests/test_preview_app.py -q
+        run: python -m pytest tests/test_preview_app.py -q
 
       - name: Build InkFlowStudio-Preview.exe
         run: pyinstaller --clean --noconfirm InkFlowStudio-Preview.spec
