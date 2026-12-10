@@ -130,6 +130,8 @@ class SheetSender:
                         raise GrblError("Задание остановлено")
                     if self._pause.is_set():
                         continue
+                    if driver._hold_requested.is_set():
+                        raise GrblError("Запрошена остановка; отправка заблокирована")
                     if driver.device is None or driver._abort.is_set() or driver._desynced:
                         raise GrblError("Соединение недоступно или рассинхронизировано")
                     if driver.device.write((line + "\n").encode("ascii")) != len(line) + 1:
@@ -169,6 +171,14 @@ class SheetSender:
                 raise GrblError("Задание уже выполняется")
             self._stop.clear()
             self._pause.clear()
+            self.state = {
+                "state": "running",
+                "sent": 0,
+                "total": len(lines),
+                "stroke": 0,
+                "strokes": sum(line == "G1 Z5 F8000" for line in lines),
+                "error": None,
+            }
             self._thread = threading.Thread(target=self.run, args=(list(lines),), daemon=True)
             self._thread.start()
 
@@ -237,14 +247,15 @@ class SheetSender:
     def run(self, lines: list[str]) -> None:
         """Execute a previously generated plan synchronously; not an API entrypoint."""
         with self._lock:
-            self.state = {
-                "state": "running",
-                "sent": 0,
-                "total": len(lines),
-                "stroke": 0,
-                "strokes": sum(line == "G1 Z5 F8000" for line in lines),
-                "error": None,
-            }
+            if self.state["state"] == "idle":
+                self.state = {
+                    "state": "running",
+                    "sent": 0,
+                    "total": len(lines),
+                    "stroke": 0,
+                    "strokes": sum(line == "G1 Z5 F8000" for line in lines),
+                    "error": None,
+                }
         try:
             for line in lines:
                 if line.startswith("G0 ") and self.driver._pen_state != "up":
@@ -262,11 +273,98 @@ class SheetSender:
                     self.driver._pen_state = "down"
                     with self._lock:
                         self.state["stroke"] += 1
-            with self._lock:
-                self.state["state"] = "completed"
+            while True:
+                self._wait_permission()
+                with self._lock:
+                    if not self._pause.is_set() and not self._stop.is_set():
+                        self.state["state"] = "completed"
+                        break
         except Exception as exc:  # noqa: BLE001 - any sender failure must prevent further lines
             self.driver._pen_state = "unknown"
+            if not self._stop.is_set():
+                # The last accepted command may still be moving even if the response failed.
+                with contextlib.suppress(GrblError):
+                    self.driver.request_hold()
             with self._lock:
                 if not self._stop.is_set():
                     self.state["state"] = "error"
                     self.state["error"] = explain_error(str(exc))
+        finally:
+            with self.driver._state_lock:
+                self.driver._running = False
+
+
+class SheetJobSession:
+    """Session and BL preflight for the provisional sender, not yet wired to API."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._prepared: tuple[int, str, list[str]] | None = None
+        self.sender: SheetSender | None = None
+
+    def prepare(self, driver: GrblDriver, calibration: SheetCalibration, editor: EditorDocument) -> None:
+        with self._lock, driver._io:
+            self._prepared = None
+            driver._check_ready()
+            if driver._hold_requested.is_set():
+                raise GrblError("После остановки переподключите плоттер")
+            plan = preflight_editor_job(driver, calibration, editor)
+            driver.set_pen(True)
+            self._prepared = (driver.connection_generation, calibration.model_dump_json(), plan)
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._prepared = None
+
+    def confirm(self, driver: GrblDriver, calibration: SheetCalibration, *, confirmed: bool) -> SheetSender:
+        with self._lock, driver._io:
+            prepared = self._prepared
+            self._prepared = None
+            if not confirmed or prepared is None:
+                raise GrblError("Подтвердите левый нижний угол текущего сеанса")
+            driver._check_ready()
+            if prepared[0] != driver.connection_generation or prepared[1] != calibration.model_dump_json():
+                raise GrblError("Подключение или калибровка изменились; повторите подготовку")
+            if driver._pen_state != "up" or not driver.calibrated:
+                raise GrblError("Подъём пера не подтверждён Idle")
+            x, y, frame, offset = driver.capture_report_xy()
+            if frame == "WPos":
+                assert offset is not None
+                machine_x, machine_y = x + offset[0], y + offset[1]
+            else:
+                machine_x, machine_y = x, y
+            if calibration.machineOriginBL:
+                bl = calibration.machineOriginBL
+            elif calibration.coordinateFrame == "MPos":
+                bl = calibration.corners.bl
+            elif calibration.workOffsetXY:
+                from backend.app.plotter.sheet_calibration import MachinePoint
+
+                bl = MachinePoint(
+                    x=calibration.corners.bl.x + calibration.workOffsetXY.x,
+                    y=calibration.corners.bl.y + calibration.workOffsetXY.y,
+                )
+            else:
+                raise GrblError("Для BL неизвестны машинные координаты")
+            if abs(machine_x - bl.x) > 0.1 or abs(machine_y - bl.y) > 0.1:
+                raise GrblError("Перо не находится у сохранённого BL: проверьте положение листа и координаты")
+            driver.zero_here()
+            x2, y2, frame2, offset2 = driver.capture_report_xy()
+            if frame2 == "WPos":
+                if abs(x2) > 0.02 or abs(y2) > 0.02 or offset2 is None:
+                    raise GrblError("Ноль BL не подтверждён")
+                actual_x, actual_y = x2 + offset2[0], y2 + offset2[1]
+            else:
+                actual_x, actual_y = x2, y2
+            if abs(actual_x - machine_x) > 0.02 or abs(actual_y - machine_y) > 0.02:
+                raise GrblError("Позиция изменилась при установке нуля BL")
+            sender = SheetSender(driver)
+            self.sender = sender
+            with driver._state_lock:
+                driver._running = True
+            try:
+                sender.start(prepared[2])
+            except Exception:
+                driver._running = False
+                raise
+            return sender

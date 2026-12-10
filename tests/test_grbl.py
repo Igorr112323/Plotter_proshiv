@@ -1082,3 +1082,86 @@ def test_provisional_sender_stop_confirms_hold_and_sends_no_reset(monkeypatch: p
         assert b"G0 X1.00 Y1.00 F5000\n" not in fake.writes
     finally:
         driver.disconnect()
+
+
+def test_provisional_session_prepares_confirms_bl_and_streams(
+    device: tuple[GrblDriver, FakeSerial], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, datetime
+
+    from backend.app.models.editor import EditorDocument
+    from backend.app.plotter.sheet_calibration import Corners, MachinePoint, SheetCalibration
+    from backend.app.plotter.sheet_sender import SheetJobSession
+    from backend.app.services.handwriting import editor_export
+
+    driver, fake = device
+    fake.x, fake.y = 1, 1
+    fake.wco = (0, 0, 0)
+    driver.read_settings()
+    driver.install_calibration("G1 Z0 F8000", "G1 Z5 F8000")
+    cal = SheetCalibration(
+        sheetWidthMm=210,
+        sheetHeightMm=297,
+        port="COM9",
+        createdAt=datetime.now(UTC),
+        corners=Corners(
+            bl=MachinePoint(x=1, y=1),
+            br=MachinePoint(x=211, y=1),
+            tl=MachinePoint(x=1, y=298),
+            tr=MachinePoint(x=211, y=298),
+        ),
+    )
+    doc = EditorDocument.model_validate(
+        {
+            "activePageId": "p",
+            "pages": [
+                {
+                    "id": "p",
+                    "name": "P",
+                    "guides": [],
+                    "layers": [
+                        {
+                            "id": "t",
+                            "name": "T",
+                            "type": "text",
+                            "visible": True,
+                            "locked": False,
+                            "x": 10,
+                            "baseline": 20,
+                            "width": 100,
+                            "text": "Привет",
+                            "profileId": "p",
+                            "xHeight": 2,
+                            "ascender": 2,
+                            "descender": 1,
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    monkeypatch.setattr(
+        editor_export,
+        "editor_page_strokes",
+        lambda page, include_guides: [editor_export.EditorStrokes("t", [[(1, 290), (2, 290)]], "Привет")],
+    )
+    session = SheetJobSession()
+    session.prepare(driver, cal, doc)
+    assert driver.snapshot()["pen_state"] == "up"
+    with pytest.raises(GrblError, match="Подтвердите"):
+        session.confirm(driver, cal, confirmed=False)
+    session.prepare(driver, cal, doc)
+    fake.x = 2
+    with pytest.raises(GrblError, match="не находится"):
+        session.confirm(driver, cal, confirmed=True)
+    fake.x = 1
+    session.prepare(driver, cal, doc)
+    before = len(fake.writes)
+    sender = session.confirm(driver, cal, confirmed=True)
+    assert sender._thread is not None
+    sender._thread.join(4)
+    assert sender.snapshot()["state"] == "completed"
+    commands = fake.writes[before:]
+    assert b"G92 X0 Y0\n" in commands
+    assert commands.index(b"G92 X0 Y0\n") < commands.index(b"G0 X1.00 Y7.00 F5000\n")
+    assert commands[-2:] == [b"G0 X0.00 Y0.00 F5000\n", b"?"]
