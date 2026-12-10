@@ -2,6 +2,9 @@ name: Publish existing Windows preview executable
 
 on:
   workflow_dispatch:
+  push:
+    branches: ['arena/55b4b607-plotter-proshiv']
+    paths: ['.github/workflows/publish-exe-preview.yml']
 
 permissions:
   contents: write
