@@ -7,6 +7,7 @@ adapter opens; operators must keep the pen raised and verify the machine before 
 from __future__ import annotations
 
 import contextlib
+import errno
 import math
 import re
 import socket
@@ -182,7 +183,14 @@ class _BluetoothSocket:
 def _open_serial(port: str, baud: int) -> Any:
     # Configure modem control before opening; no GRBL commands or settings are sent.
     device = serial.Serial(
-        port=None, baudrate=baud, timeout=0.1, write_timeout=1, bytesize=8, parity="N", stopbits=1
+        port=None,
+        baudrate=baud,
+        timeout=0.1,
+        write_timeout=1,
+        bytesize=8,
+        parity="N",
+        stopbits=1,
+        exclusive=True,
     )
     device.dtr = False
     device.rts = False
@@ -303,6 +311,30 @@ class GrblDriver:
                 else:
                     raise GrblError("Неизвестный транспорт")
             except (OSError, serial.SerialException) as exc:
+                # pyserial sometimes wraps the original OSError without chaining it.
+                text = str(exc).lower()
+                busy = (
+                    getattr(exc, "errno", None) in (errno.EBUSY, errno.EACCES, errno.EAGAIN)
+                    or getattr(exc, "winerror", None) in (5, 32)
+                    or any(
+                        x in text
+                        for x in (
+                            "permissionerror(13",
+                            "access is denied",
+                            "resource busy",
+                            "errno 11",
+                            "errno 13",
+                            "errno 16",
+                            "permission denied",
+                        )
+                    )
+                )
+                if transport == "serial" and busy:
+                    raise GrblError(
+                        f"Порт {port} занят другим приложением или доступ к нему запрещён. "
+                        "Закройте родную программу 写字机 и TREMA IDE, проверьте права доступа, "
+                        "затем нажмите «Повторить»."
+                    ) from exc
                 raise GrblError(f"Не удалось открыть порт: {exc}") from exc
             self.connection_key = (
                 f"{transport}:{port.strip()}:{channel if transport == 'bluetooth' else baud}"
