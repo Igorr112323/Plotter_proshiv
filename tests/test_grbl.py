@@ -64,6 +64,8 @@ class FakeSerial:
                     self.emit(
                         f"$0=3\n$10={self.report_mask}\n$13=0\n$20=0\n$21={self.hard_limits}\n$22=0\n$100=80.000\n$110=5000\n$111=5000\n$112=8000\n$130=300\n$131=300\n$132=300\nok\n".encode()
                     )
+                elif line == "$N":
+                    self.emit(b"$N0=\n$N1=\nok\n")
                 elif line == "G92 X0 Y0":
                     self.wco = (self.x, self.y, 0)
                     self.emit(b"ok\n")
@@ -1293,6 +1295,10 @@ def test_raise_after_confirmed_hold_uses_reset_banner_and_separate_commands(
         driver._hold_confirmed = True
         sender.state["state"] = "stopped"
         sender.state["pen_at_stop"] = "down"
+        with pytest.raises(GrblError, match="Стартовые блоки"):
+            sender.raise_after_stop()
+        assert b"\x18" not in fake.writes
+        sender.startup_blocks_empty = True
         sender.raise_after_stop()
         assert driver.snapshot()["pen_state"] == "up"
         assert driver.snapshot()["desynced"]

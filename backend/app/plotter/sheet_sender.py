@@ -111,6 +111,7 @@ class SheetSender:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._held_pen = "unknown"
+        self.startup_blocks_empty = False
         self.state: dict[str, Any] = {
             "state": "idle",
             "sent": 0,
@@ -272,6 +273,7 @@ class SheetSender:
         with self._lock:
             self.state["state"] = "stopped"
             self.state["pen_at_stop"] = self._held_pen
+            self.state["can_raise"] = self._held_pen == "down" and self.startup_blocks_empty
         if self._thread:
             self._thread.join(6)
         if not self._thread or not self._thread.is_alive():
@@ -283,6 +285,8 @@ class SheetSender:
         with self._lock:
             if self.state["state"] != "stopped" or self.state.get("pen_at_stop") != "down":
                 raise GrblError("Нет подтверждённой остановки с опущенным пером")
+            if not self.startup_blocks_empty:
+                raise GrblError("Стартовые блоки GRBL не проверены или не пусты; поднимите перо вручную")
             self.state["state"] = "raising"
             self.state["pen_at_stop"] = "unknown"
         if self._thread:
@@ -394,7 +398,7 @@ class SheetJobSession:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._prepared: tuple[int, str, list[str], EditorDocument] | None = None
+        self._prepared: tuple[int, str, list[str], EditorDocument, bool] | None = None
         self.sender: SheetSender | None = None
 
     def prepare(self, driver: GrblDriver, calibration: SheetCalibration, editor: EditorDocument) -> None:
@@ -405,11 +409,20 @@ class SheetJobSession:
                 raise GrblError("После остановки переподключите плоттер")
             plan = preflight_editor_job(driver, calibration, editor)
             driver.set_pen(True)
+            # Reset can execute startup blocks; only permit reset/lift if both are
+            # explicitly reported empty before the job. A missing report is not proof.
+            try:
+                startup = driver._exchange("$N", timeout=5)
+            except GrblError:
+                startup = []
+            startup_blocks = [line.strip() for line in startup if line.strip().startswith(("$N0=", "$N1="))]
+            empty_startup = sorted(startup_blocks) == ["$N0=", "$N1="]
             self._prepared = (
                 driver.connection_generation,
                 calibration.model_dump_json(),
                 plan,
                 editor.model_copy(deep=True),
+                empty_startup,
             )
 
     def cancel(self) -> None:
@@ -461,6 +474,7 @@ class SheetJobSession:
             if abs(actual_x - machine_x) > 0.02 or abs(actual_y - machine_y) > 0.02:
                 raise GrblError("Позиция изменилась при установке нуля BL")
             sender = SheetSender(driver)
+            sender.startup_blocks_empty = prepared[4]
             self.sender = sender
             with driver._state_lock:
                 driver._running = True
