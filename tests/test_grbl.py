@@ -1165,3 +1165,170 @@ def test_provisional_session_prepares_confirms_bl_and_streams(
     assert b"G92 X0 Y0\n" in commands
     assert commands.index(b"G92 X0 Y0\n") < commands.index(b"G0 X1.00 Y7.00 F5000\n")
     assert commands[-2:] == [b"G0 X0.00 Y0.00 F5000\n", b"?"]
+
+
+def test_exclusive_serial_and_busy_port_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    class SerialConfig:
+        def __init__(self, **kwargs: object) -> None:
+            assert kwargs["exclusive"] is True
+            self.dtr = self.rts = True
+            self.port = None
+
+        def open(self) -> None:
+            raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(grbl.serial, "Serial", SerialConfig)
+    driver = GrblDriver()
+    with pytest.raises(GrblError, match="COM9 занят другим приложением"):
+        driver.connect("COM9")
+    assert driver.device is None
+
+
+def test_sheet_api_gates_and_streams_editor_strokes(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, datetime
+
+    from backend.app.api.routes import plotter
+    from backend.app.plotter.sheet_calibration import Corners, MachinePoint, SheetCalibration
+    from backend.app.plotter.sheet_sender import SheetJobSession
+    from backend.app.services.handwriting import editor_export
+
+    fake = FakeSerial()
+    fake.x = fake.y = 1
+    fake.wco = (0, 0, 0)
+    driver = GrblDriver(timeout=0.3)
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fake)
+    monkeypatch.setattr(plotter, "driver", driver)
+    monkeypatch.setattr(plotter, "sheet_job", SheetJobSession())
+    monkeypatch.setattr(
+        editor_export,
+        "editor_page_strokes",
+        lambda page, include_guides: [editor_export.EditorStrokes("t", [[(1, 290), (2, 290)]], "Hi")],
+    )
+    cal = SheetCalibration(
+        sheetWidthMm=210,
+        sheetHeightMm=297,
+        port="COM9",
+        createdAt=datetime.now(UTC),
+        corners=Corners(
+            bl=MachinePoint(x=1, y=1),
+            br=MachinePoint(x=211, y=1),
+            tl=MachinePoint(x=1, y=298),
+            tr=MachinePoint(x=211, y=298),
+        ),
+    )
+    monkeypatch.setattr(plotter, "load_calibration", lambda: cal)
+    doc = {
+        "activePageId": "p",
+        "pages": [
+            {
+                "id": "p",
+                "name": "P",
+                "guides": [],
+                "layers": [
+                    {
+                        "id": "t",
+                        "name": "T",
+                        "type": "text",
+                        "visible": True,
+                        "locked": False,
+                        "x": 10,
+                        "baseline": 20,
+                        "width": 100,
+                        "text": "Hi",
+                        "profileId": "p",
+                        "xHeight": 2,
+                        "ascender": 2,
+                        "descender": 1,
+                    }
+                ],
+            }
+        ],
+    }
+    driver.connect("COM9")
+    try:
+        driver.read_settings()
+        driver.install_calibration("G1 Z0 F8000", "G1 Z5 F8000")
+        assert client.post("/api/plotter/sheet/confirm", json={"confirmed": True}).status_code == 409
+        before = len(fake.writes)
+        assert client.post("/api/plotter/sheet/prepare", json={"editor": doc}).status_code == 200
+        assert b"G92 X0 Y0\n" not in fake.writes[before:]
+        assert not any(line.startswith(b"G0 X") for line in fake.writes[before:])
+        response = client.post("/api/plotter/sheet/confirm", json={"confirmed": True})
+        assert response.status_code == 200
+        assert plotter.sheet_job.sender is not None and plotter.sheet_job.sender._thread is not None
+        plotter.sheet_job.sender._thread.join(5)
+        status = client.get("/api/plotter/sheet/job").json()
+        assert status["state"] == "completed" and status["stroke"] == status["strokes"] == 1
+        commands = fake.writes[before:]
+        assert commands.index(b"G92 X0 Y0\n") < commands.index(b"G0 X1.00 Y7.00 F5000\n")
+        assert all(len(x.strip()) <= 79 for x in commands)
+        assert not any(b"M3" in x or b"M5" in x for x in commands)
+    finally:
+        driver.disconnect()
+
+
+def test_raise_after_confirmed_hold_uses_reset_banner_and_separate_commands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.app.plotter.sheet_sender import SheetSender
+
+    class ResetFake(FakeSerial):
+        def write(self, data: bytes) -> int:
+            result = super().write(data)
+            if data == b"\x18":
+                self.held = False
+                self.emit(b"Grbl 1.1h ['$' for help]\r\n")
+            return result
+
+    fake = ResetFake()
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fake)
+    driver = GrblDriver(timeout=0.3)
+    driver.connect("COM9")
+    sender = SheetSender(driver)
+    try:
+        fake.held = True
+        driver._hold_requested.set()
+        driver._hold_confirmed = True
+        sender.state["state"] = "stopped"
+        sender.state["pen_at_stop"] = "down"
+        sender.raise_after_stop()
+        assert driver.snapshot()["pen_state"] == "up"
+        assert driver.snapshot()["desynced"]
+        assert [w for w in fake.writes if w != b"?"] == [
+            b"\x18",
+            b"$X\n",
+            b"G21\n",
+            b"G91\n",
+            b"G1 Z-5 F8000\n",
+            b"G90\n",
+        ]
+        assert "Положение потеряно" in sender.snapshot()["error"]
+    finally:
+        driver.disconnect()
+
+
+def test_sheet_sender_exclusive_against_disconnect_and_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.plotter.sheet_sender import SheetSender
+
+    fake = FakeSerial()
+    fake.delay = True
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fake)
+    driver = GrblDriver(timeout=0.3)
+    driver.connect("COM9")
+    driver._running = True
+    sender = SheetSender(driver)
+    sender.start(["G1 Z0 F8000", "G0 X1.00 Y1.00 F5000"])
+    try:
+        deadline = time.monotonic() + 2
+        while b"G1 Z0 F8000\n" not in fake.writes and time.monotonic() < deadline:
+            time.sleep(0.005)
+        # Connection is not closed behind the sender even if the ACK is still pending.
+        with pytest.raises(GrblError, match="остановите"):
+            driver.disconnect()
+        assert not fake.closed
+    finally:
+        if sender._thread:
+            sender._thread.join(6)
+        driver.disconnect()
