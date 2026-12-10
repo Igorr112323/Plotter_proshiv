@@ -310,6 +310,7 @@ class ProfileListResponse(BaseModel):
 
 
 class RenderTextRequest(BaseModel):
+    continuous: bool = False
     profile_id: str | None = None
     profile: HandwritingProfile | None = None
     style_override: dict[str, float] | None = None

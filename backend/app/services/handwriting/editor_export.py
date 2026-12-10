@@ -22,7 +22,7 @@ class EditorStrokes:
     text: str = ""
 
 
-def _text_strokes(layer: TextLayer) -> list[list[Point]]:
+def _text_strokes(layer: TextLayer, *, continuous: bool = False) -> list[list[Point]]:
     if not layer.text:
         return []
     profile = get_profile_registry().get(layer.profileId) if layer.profileId else None
@@ -37,6 +37,7 @@ def _text_strokes(layer: TextLayer) -> list[list[Point]]:
     profile = profile.model_copy(update={"style": StyleParams.model_validate(style)})
     req = RenderTextRequest(
         profile_id=profile.id,
+        continuous=continuous,
         text=layer.text,
         x_mm=0,
         baseline_y_mm=6,
@@ -47,7 +48,12 @@ def _text_strokes(layer: TextLayer) -> list[list[Point]]:
         ink_color="#28429C",
         ink_opacity=0.88,
     )
-    result = get_synthesizer().render(profile, req)
+    from backend.app.services.handwriting.continuous_word import ContinuousWordError
+
+    try:
+        result = get_synthesizer().render(profile, req)
+    except ContinuousWordError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if result.truncated or result.missing_chars:
         raise HTTPException(
             status_code=422, detail=f"Текст слоя «{layer.name}» обрезан или содержит отсутствующие знаки"
@@ -63,7 +69,9 @@ def _text_strokes(layer: TextLayer) -> list[list[Point]]:
     ]
 
 
-def editor_page_strokes(page: Page, *, include_guides: bool = True) -> list[EditorStrokes]:
+def editor_page_strokes(
+    page: Page, *, include_guides: bool = True, continuous: bool = False
+) -> list[EditorStrokes]:
     groups = []
     if include_guides:
         groups.extend(EditorStrokes(f"guide-{i}", [[(0, y), (210, y)]]) for i, y in enumerate(page.guides))
@@ -71,7 +79,7 @@ def editor_page_strokes(page: Page, *, include_guides: bool = True) -> list[Edit
         if not layer.visible:
             continue
         if isinstance(layer, TextLayer):
-            strokes = _text_strokes(layer)
+            strokes = _text_strokes(layer, continuous=continuous)
             groups.append(EditorStrokes(layer.id, strokes, layer.text))
             continue
         points = [(p.x, p.y) for p in layer.points]

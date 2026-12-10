@@ -306,7 +306,12 @@ async def render_text(req: RenderTextRequest) -> RenderTextResponse:
             profile = profile.model_copy(update={"style": StyleParams.model_validate(merged)})
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return get_synthesizer().render(profile, req)
+    from backend.app.services.handwriting.continuous_word import ContinuousWordError
+
+    try:
+        return get_synthesizer().render(profile, req)
+    except ContinuousWordError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/preview-demo-sheet", response_model=DemoSheetResponse)

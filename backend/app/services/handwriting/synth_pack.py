@@ -687,6 +687,7 @@ class PackTextRenderer:
         seed_salt: int,
         li: int,
         stroke_owners: list[set[int]] | None = None,
+        primary_count: list[int] | None = None,
     ) -> tuple[list[list[PointMm]], float]:
         style = self.style
         end_x = self._layout_word(wp, x0, sx_mul)
@@ -892,6 +893,8 @@ class PackTextRenderer:
             if stroke_owners is not None and len(strokes) > before:
                 stroke_owners.append({owner_index})
 
+        if primary_count is not None:
+            primary_count.append(len(strokes))
         # Human writing order: dots of «ё», breve of «й», detached bars after the word body
         for pc_owner, tpost in deferred:
             before = len(strokes)
@@ -1075,7 +1078,8 @@ class PackTextRenderer:
                 if wi_in_line > 0:
                     x_cursor += spaces_mm[wi_in_line] * sx_mul
                 parts.append(wp.text)
-                owners: list[set[int]] | None = [] if stroke_audit is not None else None
+                owners: list[set[int]] | None = [] if stroke_audit is not None or req.continuous else None
+                primary_count: list[int] | None = [] if req.continuous else None
                 word_strokes, end_x = self.emit_word(
                     wp,
                     x0=x_cursor,
@@ -1087,7 +1091,30 @@ class PackTextRenderer:
                     seed_salt=seed_salt,
                     li=li,
                     stroke_owners=owners,
+                    primary_count=primary_count,
                 )
+                if req.continuous and primary_count is not None:
+                    from backend.app.services.handwriting.continuous_word import (
+                        ContinuousWordError,
+                        connect_word,
+                    )
+
+                    body = word_strokes[: primary_count[0]]
+                    secondary = word_strokes[primary_count[0] :]
+                    try:
+                        word_strokes = [connect_word(body, secondary=secondary), *secondary]
+                    except ContinuousWordError as exc:
+                        detail = ""
+                        if owners is not None and exc.pair_index is not None:
+                            indices = owners[exc.pair_index] | owners[exc.pair_index + 1]
+                            labels = [f"{wp.chars[i].ch} ({wp.chars[i].allo.id})" for i in sorted(indices)]
+                            if labels:
+                                detail = f"; глифы: {', '.join(labels)}"
+                        raise ContinuousWordError(
+                            f"Не удалось написать слитно слово «{wp.text}»: {exc}{detail}"
+                        ) from exc
+                    if owners is not None:
+                        owners = [set().union(*owners[: primary_count[0]]), *owners[primary_count[0] :]]
                 if stroke_audit is not None and owners is not None:
                     assert len(owners) == len(word_strokes)
                     stroke_audit.append(("".join(pc.ch for pc in wp.chars), owners))

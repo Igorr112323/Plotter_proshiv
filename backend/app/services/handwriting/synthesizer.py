@@ -429,6 +429,10 @@ class HandwritingSynthesizer:
         v2 = self._v2_renderer(profile)
         if v2 is not None:
             return v2.render(req, seed_salt=seed_salt)
+        if req.continuous:
+            from backend.app.services.handwriting.continuous_word import ContinuousWordError
+
+            raise ContinuousWordError("Этот профиль не поддерживает безопасное слитное письмо")
         return self.render_v1(profile, req, seed_salt=seed_salt)
 
     def render_v1(
