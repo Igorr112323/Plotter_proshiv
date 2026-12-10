@@ -4,7 +4,7 @@ import { PlotterView } from './PlotterView';
 import { useEditorStore } from '../store/useEditorStore';
 
 const { mock } = vi.hoisted(() => ({ mock: {
-  plotterSheetPrepare: vi.fn(), plotterSheetConfirm: vi.fn(), plotterSheetCancel: vi.fn(), plotterSheetJob: vi.fn(), plotterSheetPause: vi.fn(), plotterSheetResume: vi.fn(), plotterSheet: vi.fn(), plotterPorts: vi.fn(), plotterSnapshot: vi.fn(), plotterConnect: vi.fn(), plotterSettings: vi.fn(), plotterStatus: vi.fn(), plotterProfile: vi.fn(), plotterJog: vi.fn(), plotterCalibration: vi.fn(), plotterCalibrationStart: vi.fn(), plotterCalibrationTest: vi.fn(), plotterCalibrationObserve: vi.fn(), plotterTerminal: vi.fn(),
+  plotterPdfInfo: vi.fn(), plotterPdfTrace: vi.fn(), plotterPdfPrepare: vi.fn(), plotterSheetPrepare: vi.fn(), plotterSheetConfirm: vi.fn(), plotterSheetCancel: vi.fn(), plotterSheetJob: vi.fn(), plotterSheetPause: vi.fn(), plotterSheetResume: vi.fn(), plotterSheet: vi.fn(), plotterPorts: vi.fn(), plotterSnapshot: vi.fn(), plotterConnect: vi.fn(), plotterSettings: vi.fn(), plotterStatus: vi.fn(), plotterProfile: vi.fn(), plotterJog: vi.fn(), plotterCalibration: vi.fn(), plotterCalibrationStart: vi.fn(), plotterCalibrationTest: vi.fn(), plotterCalibrationObserve: vi.fn(), plotterTerminal: vi.fn(),
 } }));
 vi.mock('../lib/api', () => ({ api: mock }));
 const empty = { connected: false, desynced: false, report_mm_verified: false, status: null, job: { state: 'idle', total: 0, acked: 0, error: null } };
@@ -75,6 +75,30 @@ describe('Панель GRBL', () => {
     await waitFor(() => expect(mock.plotterSheetConfirm).toHaveBeenCalledTimes(1));
     expect(screen.getByText(/Штрих 1 из 4/)).toBeInTheDocument();
     expect(screen.getByRole('button',{name:'Остановить'})).toBeEnabled();
+    vi.restoreAllMocks();
+  });
+
+  it('после просмотра PDF подготавливает трассировку и запускает общий шлюз', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    mock.plotterSnapshot.mockReset(); mock.plotterSnapshot.mockResolvedValue({...ready, pen_calibrated:true, pen_z_bounds:{min:-10,max:10}});
+    mock.plotterSheet.mockResolvedValue({saved:{sheetWidthMm:210,sheetHeightMm:297,createdAt:'2026-01-01',port:'COM9',corners:{}},draft:null});
+    mock.plotterPdfInfo.mockResolvedValue({pages:1});
+    mock.plotterPdfTrace.mockResolvedValue({id:'pdf-token',page:1,pages:1,width_mm:210,height_mm:297,strokes:[[[1,1],[2,2]]],count:1,image:'AA==',mode:'vector',warning:'Проверьте страницу'});
+    mock.plotterPdfPrepare.mockResolvedValue({prepared:true});
+    mock.plotterSheetConfirm.mockResolvedValue({state:'running',sent:1,total:8,stroke:0,strokes:1,error:null});
+    const view = render(<PlotterView />);
+    await waitFor(() => expect(screen.getByText(/Калибровка: готова/)).toBeInTheDocument());
+    fireEvent.change(view.container.querySelector('input[type=file]')!, {target:{files:[new File(['pdf'],'example.pdf',{type:'application/pdf'})]}});
+    await waitFor(() => expect(screen.getByText(/выбрано страниц: 1/)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button',{name:'Найти линии и показать превью'}));
+    await waitFor(() => expect(screen.getByText(/Найдено линий: 1/)).toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText(/Я просмотрел эту страницу/));
+    fireEvent.click(screen.getByRole('button',{name:'Подготовить эту страницу к печати'}));
+    await waitFor(() => expect(mock.plotterPdfPrepare).toHaveBeenCalledWith('pdf-token'));
+    expect(mock.plotterSheetConfirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText(/Подтверждаю: перо подведено/));
+    fireEvent.click(screen.getByRole('button',{name:'Писать'}));
+    await waitFor(() => expect(mock.plotterSheetConfirm).toHaveBeenCalledTimes(1));
     vi.restoreAllMocks();
   });
 

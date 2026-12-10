@@ -93,14 +93,71 @@ def test_trace_page_at_600_dpi_from_embedded_scan() -> None:
     doc.close()
 
 
-@pytest.mark.xfail(strict=True, reason="MuPDF drawings do not expose moveto boundaries at shared endpoints")
-def test_vector_separate_subpaths_sharing_an_endpoint_remain_separate() -> None:
+def test_vector_content_keeps_distinct_subpaths_at_same_endpoint() -> None:
+    from backend.app.services.pdf_trace.content import extract_content_paths
+
     doc = fitz.open()
     page = doc.new_page(width=200, height=300)
     shape = page.new_shape()
-    shape.draw_line((20, 30), (40, 35))
-    shape.draw_line((40, 35), (60, 40))
+    shape.draw_line((20, 30), (60, 40))
     shape.finish(color=(0.1, 0.2, 0.6), width=1, closePath=False)
     shape.commit()
-    assert len(extract_vector_paths(page)) == 2
+    xref = page.get_contents()[0]
+    doc.update_stream(xref, b"q 1 0 0 1 5 10 cm .1 .2 .6 RG 20 270 m 40 265 l 40 265 m 60 260 l S Q")
+    paths = extract_content_paths(page)
+    assert len(paths) == 2
+    assert paths[0][0] == pytest.approx((25 * PT_TO_MM, 20 * PT_TO_MM))
+    assert paths[0][-1] == paths[1][0]
+    assert paths[1][-1] == pytest.approx((65 * PT_TO_MM, 30 * PT_TO_MM))
     doc.close()
+
+
+def test_vector_content_rejects_unsupported_clipping() -> None:
+    from backend.app.services.pdf_trace.content import extract_content_paths
+
+    doc = fitz.open()
+    page = doc.new_page()
+    shape = page.new_shape()
+    shape.draw_line((20, 30), (60, 40))
+    shape.finish(color=(0.1, 0.2, 0.6), closePath=False)
+    shape.commit()
+    xref = page.get_contents()[0]
+    doc.update_stream(xref, b"q 0 0 100 100 re W n 0 0 1 RG 1 1 m 2 2 l S Q")
+    with pytest.raises(ValueError, match="Неподдерживаемая конструкция PDF: W"):
+        extract_content_paths(page)
+    doc.close()
+
+
+def test_rotated_cropped_page_fails_closed() -> None:
+    from backend.app.services.pdf_trace.content import extract_content_paths
+
+    doc = fitz.open()
+    page = doc.new_page(width=200, height=300)
+    page.set_cropbox(fitz.Rect(20, 30, 180, 280))
+    page.set_rotation(90)
+    with pytest.raises(ValueError, match="Поворот вместе с обрезанной"):
+        extract_content_paths(page)
+    doc.close()
+
+
+def test_pdf_paths_outside_sheet_are_rejected_without_scaling() -> None:
+    from datetime import UTC, datetime
+
+    from backend.app.plotter.grbl import GrblError
+    from backend.app.plotter.sheet_calibration import Corners, MachinePoint, SheetCalibration
+    from backend.app.plotter.sheet_sender import plan_editor_strokes
+
+    cal = SheetCalibration(
+        sheetWidthMm=210,
+        sheetHeightMm=297,
+        port="COM9",
+        createdAt=datetime.now(UTC),
+        corners=Corners(
+            bl=MachinePoint(x=1, y=1),
+            br=MachinePoint(x=211, y=1),
+            tl=MachinePoint(x=1, y=298),
+            tr=MachinePoint(x=211, y=298),
+        ),
+    )
+    with pytest.raises(GrblError, match="за пределы листа"):
+        plan_editor_strokes(cal, [[(209, 20), (211, 20)]])

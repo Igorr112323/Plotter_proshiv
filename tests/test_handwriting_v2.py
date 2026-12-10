@@ -1139,3 +1139,16 @@ def test_generated_scan_signatures_select_real_allographs(tmp_path: Path) -> Non
         assert not profile.donor_pack_ids
     finally:
         registry.close()
+
+
+@pytest.mark.parametrize("word", ["привет", "мир", "солнце", "й", "ё"])
+def test_continuous_scan_student_reports_unjoinable_body_instead_of_silent_fragments(word: str) -> None:
+    from backend.app.services.handwriting.continuous_word import ContinuousWordError
+
+    profile = _v2_profile("scan_student")
+    renderer = PackTextRenderer(get_pack_store().get("scan_student"), profile)
+    ordinary = renderer.render(RenderTextRequest(profile_id=profile.id, text=word))
+    assert len(ordinary.strokes_mm) > 1
+    with pytest.raises(ContinuousWordError, match=f"слово «{word}»") as error:
+        renderer.render(RenderTextRequest(profile_id=profile.id, text=word, continuous=True))
+    assert "глифы:" in str(error.value)

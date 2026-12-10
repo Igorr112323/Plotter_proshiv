@@ -1338,3 +1338,91 @@ def test_sheet_sender_exclusive_against_disconnect_and_commands(monkeypatch: pyt
         if sender._thread:
             sender._thread.join(6)
         driver.disconnect()
+
+
+def test_pdf_review_to_existing_sheet_sender(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime
+
+    import fitz
+
+    from backend.app.api.routes import plotter
+    from backend.app.plotter.sheet_calibration import Corners, MachinePoint, SheetCalibration
+    from backend.app.plotter.sheet_sender import SheetJobSession
+
+    fake = FakeSerial()
+    fake.x = fake.y = 1
+    fake.wco = (0, 0, 0)
+    driver = GrblDriver(timeout=0.3)
+    monkeypatch.setattr(grbl, "_open_serial", lambda port, baud: fake)
+    monkeypatch.setattr(plotter, "driver", driver)
+    monkeypatch.setattr(plotter, "sheet_job", SheetJobSession())
+    calibration = SheetCalibration(
+        sheetWidthMm=210,
+        sheetHeightMm=297,
+        port="COM9",
+        createdAt=datetime.now(UTC),
+        corners=Corners(
+            bl=MachinePoint(x=1, y=1),
+            br=MachinePoint(x=211, y=1),
+            tl=MachinePoint(x=1, y=298),
+            tr=MachinePoint(x=211, y=298),
+        ),
+    )
+    monkeypatch.setattr(plotter, "load_calibration", lambda: calibration)
+    doc = fitz.open()
+    page = doc.new_page(width=210 * 72 / 25.4, height=297 * 72 / 25.4)
+    shape = page.new_shape()
+    shape.draw_line((20, 30), (40, 35))
+    shape.finish(color=(0.1, 0.2, 0.6), closePath=False)
+    shape.commit()
+    doc.new_page(width=210 * 72 / 25.4, height=297 * 72 / 25.4)
+    pdf = doc.tobytes()
+    doc.close()
+    driver.connect("COM9")
+    try:
+        driver.read_settings()
+        driver.install_calibration("G1 Z0 F8000", "G1 Z5 F8000")
+        assert (
+            client.post("/api/plotter/sheet/pdf/info", files={"file": ("test.pdf", pdf)}).json()["pages"] == 2
+        )
+        trace = client.post(
+            "/api/plotter/sheet/pdf/trace",
+            files={"file": ("test.pdf", pdf)},
+            data={"page_number": "1", "mode": "vector"},
+        )
+        assert trace.status_code == 200, trace.text
+        result = trace.json()
+        assert result["count"] == 1 and result["image"]
+        token = result["id"]
+        before = len(fake.writes)
+        assert client.post("/api/plotter/sheet/pdf/prepare", json={"trace_id": token}).status_code == 400
+        assert (
+            client.post(
+                "/api/plotter/sheet/pdf/prepare", json={"trace_id": token, "reviewed": True}
+            ).status_code
+            == 200
+        )
+        assert b"G92 X0 Y0\n" not in fake.writes[before:]
+        assert client.post("/api/plotter/sheet/confirm", json={"confirmed": True}).status_code == 200
+        sender = plotter.sheet_job.sender
+        assert sender is not None and sender._thread is not None
+        sender._thread.join(5)
+        assert sender.snapshot()["state"] == "completed"
+        writes = fake.writes[before:]
+        assert b"G92 X0 Y0\n" in writes
+        assert any(w.startswith(b"G0 X7.06 Y286.42") for w in writes)
+        assert all(len(w.strip()) <= 79 and b"M3" not in w and b"M5" not in w for w in writes)
+        blank = client.post(
+            "/api/plotter/sheet/pdf/trace",
+            files={"file": ("test.pdf", pdf)},
+            data={"page_number": "2", "mode": "vector"},
+        ).json()
+        assert blank["count"] == 0
+        assert (
+            client.post(
+                "/api/plotter/sheet/pdf/prepare", json={"trace_id": blank["id"], "reviewed": True}
+            ).status_code
+            == 409
+        )
+    finally:
+        driver.disconnect()
