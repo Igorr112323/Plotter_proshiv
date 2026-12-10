@@ -1,0 +1,82 @@
+"""Runtime loader of the glyph library (handwriter/assets/glyphs/*.json)."""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import Dict, List, Optional
+
+ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                         "assets", "glyphs")
+
+
+class GlyphForm:
+    __slots__ = ("adv", "entry", "exit", "strokes", "join_in", "join_out", "char", "form_idx")
+
+    def __init__(self, char: str, form_idx: int, data: dict) -> None:
+        self.char = char
+        self.form_idx = form_idx
+        self.adv = float(data["adv"])
+        self.entry = tuple(data["entry"])
+        self.exit = tuple(data["exit"])
+        self.join_in = bool(data.get("join_in", True))
+        self.join_out = bool(data.get("join_out", True))
+        self.strokes = [
+            {
+                "k": s.get("k", "main"),
+                "w": float(s.get("w", 1.0)),
+                "p": [tuple(p) for p in s["p"]],
+            }
+            for s in data["strokes"]
+        ]
+
+
+class GlyphLibrary:
+    """All glyph forms, indexed by character."""
+
+    def __init__(self) -> None:
+        self.forms: Dict[str, List[GlyphForm]] = {}
+        self.space_adv = 0.55
+        self._load_all()
+
+    def _load_all(self) -> None:
+        if not os.path.isdir(ASSET_DIR):
+            raise FileNotFoundError(
+                f"Не найдена библиотека глифов: {ASSET_DIR}"
+            )
+        for fname in sorted(os.listdir(ASSET_DIR)):
+            if not fname.endswith(".json"):
+                continue
+            with open(os.path.join(ASSET_DIR, fname), "r", encoding="utf-8") as f:
+                data = json.load(f)
+            for ch, forms in data.get("glyphs", {}).items():
+                if isinstance(forms, dict) and forms.get("space"):
+                    continue
+                bucket = self.forms.setdefault(ch, [])
+                for i, form in enumerate(forms):
+                    bucket.append(GlyphForm(ch, len(bucket), form))
+
+    def forms_for(self, ch: str) -> Optional[List[GlyphForm]]:
+        return self.forms.get(ch)
+
+    def has(self, ch: str) -> bool:
+        return ch in self.forms
+
+    ADV_SCALE = 1.14   # global letterspacing of the style
+
+    def adv_of(self, ch: str) -> float:
+        """Average advance used for text measurement."""
+        forms = self.forms.get(ch)
+        if not forms:
+            return self.space_adv
+        return sum(f.adv for f in forms) / len(forms) * self.ADV_SCALE
+
+
+_LIB: Optional[GlyphLibrary] = None
+
+
+def get_library() -> GlyphLibrary:
+    global _LIB
+    if _LIB is None:
+        _LIB = GlyphLibrary()
+    return _LIB
