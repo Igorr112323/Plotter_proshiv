@@ -44,7 +44,14 @@ jobs:
           npx vite build --config vite.preview.config.ts
 
       - name: Run preview unit tests
-        run: python -m pytest tests/test_preview_app.py -q
+        shell: pwsh
+        run: |
+          python -m pytest tests/test_preview_app.py -q 2>&1 | Tee-Object -FilePath pytest.log
+          $pytestExitCode = $LASTEXITCODE
+          if ($pytestExitCode -ne 0) {
+            python scripts/ci_fail_annotation.py pytest.log
+            exit $pytestExitCode
+          }
 
       - name: Build InkFlowStudio-Preview.exe
         run: pyinstaller --clean --noconfirm InkFlowStudio-Preview.spec
