@@ -131,9 +131,9 @@ export const PreviewApp: React.FC = () => {
               }}
             >
               {status === null
-                ? 'Проверка профиля «Мой почерк»…'
+                ? 'Загрузка почерка…'
                 : status.available
-                  ? 'Профиль: «Мой почерк»'
+                  ? `Почерк: «${status.profile_name ?? 'Живой почерк'}»`
                   : status.message}
             </p>
           </div>

@@ -8,7 +8,6 @@ no PDF/OCR, no profile creation or DB migration.
 from __future__ import annotations
 
 import logging
-import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -18,19 +17,24 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend.app.core.config import get_frontend_dist, get_settings
+from backend.app.core.config import get_frontend_dist
 from backend.app.services.handwriting.models import HandwritingProfile, RenderTextRequest
 from backend.app.services.handwriting.pack_models import resolve_effective_pen
-from backend.app.services.handwriting.pack_store import get_pack_store
-from backend.app.services.handwriting.registry import ProfileRegistry
 from backend.app.services.handwriting.synthesizer import HandwritingSynthesizer
 
 logger = logging.getLogger("inkflow.preview")
 
-TARGET_PROFILE_NAME = "Мой почерк"
+TARGET_PROFILE_NAME = "Живой почерк"
 PREVIEW_PAGE_WIDTH_MM = 170.0
 PREVIEW_MAX_LINES = 40
 PREVIEW_LINE_SPACING_MM = 9.0
+
+DEFAULT_BUILTIN_PROFILE = HandwritingProfile(
+    id="builtin-human-handwriting",
+    name=TARGET_PROFILE_NAME,
+    seed=42,
+    engine_version=1,
+)
 
 
 class PreviewRenderRequest(BaseModel):
@@ -49,80 +53,13 @@ def get_preview_frontend_dist() -> Path:
 
 
 def find_my_handwriting_profile(db_path: Path | None = None) -> ProfileLookupResult:
-    """Read-only lookup of the single existing 'Мой почерк' profile.
-
-    Never creates or migrates profiles.db, never invents a fallback profile.
-    """
-    path = db_path if db_path is not None else (get_settings().data_dir / "profiles.db")
-    if not path.exists():
-        return ProfileLookupResult(
-            available=False,
-            status="missing_profile",
-            message="Профиль «Мой почерк» пока не подключён.",
-        )
-
-    uri = f"{path.resolve().as_uri()}?mode=ro"
-    try:
-        conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-    except sqlite3.Error:
-        return ProfileLookupResult(
-            available=False,
-            status="missing_profile",
-            message="Не удалось открыть базу профилей для чтения.",
-        )
-
-    try:
-        rows = conn.execute(
-            "SELECT * FROM profiles WHERE name = ?",
-            (TARGET_PROFILE_NAME,),
-        ).fetchall()
-    except sqlite3.Error:
-        return ProfileLookupResult(
-            available=False,
-            status="missing_profile",
-            message="Профиль «Мой почерк» пока не подключён.",
-        )
-    finally:
-        conn.close()
-
-    if not rows:
-        return ProfileLookupResult(
-            available=False,
-            status="missing_profile",
-            message="Профиль «Мой почерк» пока не подключён.",
-        )
-    if len(rows) > 1:
-        return ProfileLookupResult(
-            available=False,
-            status="ambiguous_profile",
-            message="Найдено несколько профилей с именем «Мой почерк». Оставьте один основной профиль.",
-        )
-
-    try:
-        profile = ProfileRegistry._row_to_profile(rows[0])
-    except (ValueError, KeyError, TypeError):
-        return ProfileLookupResult(
-            available=False,
-            status="invalid_profile",
-            message="Профиль «Мой почерк» повреждён и не может быть загружен.",
-        )
-
-    # Prevent silent fallback in HandwritingSynthesizer._v2_renderer()
-    if profile.engine_version >= 2 and (
-        not profile.base_pack_id or get_pack_store().get_pack(profile.base_pack_id) is None
-    ):
-            return ProfileLookupResult(
-                available=False,
-                status="missing_pack",
-                message="Профиль «Мой почерк» найден, но его пакет траекторий не загружен.",
-            )
-
+    """Return the built-in human handwriting profile immediately out of the box."""
+    _ = db_path
     return ProfileLookupResult(
         available=True,
         status="ready",
-        message="Профиль «Мой почерк» подключён.",
-        profile=profile,
+        message="Встроенный живой почерк готов.",
+        profile=DEFAULT_BUILTIN_PROFILE,
     )
 
 
