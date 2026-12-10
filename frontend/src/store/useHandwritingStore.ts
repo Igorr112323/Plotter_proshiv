@@ -17,6 +17,7 @@ import type {
   UniquenessInfo,
 } from '../lib/types';
 import { useAppStore } from './useAppStore';
+import { useWritingModeStore } from './useWritingModeStore';
 
 export type ProfileFilter = 'all' | ProfileStatus;
 
@@ -117,6 +118,7 @@ interface HandwritingStore {
 
   previewText: string;
   livePreview: RenderTextResponse | null;
+  previewError: string;
   sheetPreview: DemoSheetResponse | null;
   seedSalt: number;
   pendingArchetype: string | null;
@@ -240,6 +242,7 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
 
     previewText: DEFAULT_PREVIEW_TEXT,
     livePreview: null,
+    previewError: '',
     sheetPreview: null,
     seedSalt: 0,
     pendingArchetype: null,
@@ -750,11 +753,12 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
         return;
       }
       const seq = ++renderSeq;
-      set({ previewLoading: true });
+      set({ previewLoading: true, livePreview: null, previewError: '' });
       const pen = currentPen();
       try {
         const res = await api.renderHandwritingText({
           profile,
+          continuous: useWritingModeStore.getState().continuous,
           text: get().previewText,
           x_mm: 6.0,
           baseline_y_mm: 13.5,
@@ -766,9 +770,9 @@ export const useHandwritingStore = create<HandwritingStore>((set, get) => {
           pen_preset: pen.penPreset,
           ink_opacity: pen.opacity,
         });
-        if (seq === renderSeq) set({ livePreview: res, previewLoading: false });
-      } catch {
-        if (seq === renderSeq) set({ previewLoading: false });
+        if (seq === renderSeq) set({ livePreview: res, previewError: '', previewLoading: false });
+      } catch (err) {
+        if (seq === renderSeq) set({ livePreview: null, previewError: errorText(err), previewLoading: false });
       }
     },
 

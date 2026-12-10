@@ -519,6 +519,7 @@ export interface ProfileListResponse {
 }
 
 export interface RenderTextRequest {
+  continuous?: boolean;
   profile_id?: string | null;
   profile?: HandwritingProfile | null;
   style_override?: Partial<StyleParams> | null;

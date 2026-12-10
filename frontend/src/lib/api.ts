@@ -87,6 +87,7 @@ export type SheetState = {
   draft: null | {width: number; height: number; port: string; corners: Partial<Record<SheetCorner, {x: number; y: number}>>; errors: string[]; fit?: null | {fits:boolean; angleDegrees:number; widthMm:number; heightMm:number}; session_valid: boolean};
 };
 export type CalibrationState = { initial: 'up' | 'down' | 'unknown' | null; next_index: number; pending: string | null; candidates: string[]; observations: {command: string; result: string}[] };
+export type PdfTrace = { id: string; page: number; pages: number; width_mm: number; height_mm: number; strokes: number[][][]; count: number; image: string; mode: 'vector' | 'scan'; warning: string };
 export type SheetJobStatus = {state: string; sent: number; total: number; stroke: number; strokes: number; error: string | null; pen_at_stop?: 'up' | 'down' | 'unknown'; can_raise?: boolean};
 export type PlotterSnapshot = {
   connected: boolean; desynced: boolean; report_mm_verified: boolean; pen_calibrated: boolean; pen_state: 'up' | 'down' | 'unknown'; hold_confirmed: boolean; log: string[]; no_limit_switches: boolean; settings: Record<string, number>; pen_commands: {up: string; down: string} | null; pen_z_bounds: {min: number; max: number};
@@ -102,14 +103,17 @@ export const api = {
   clonePhoto: (file: File, name: string, base: string) => { const body = new FormData(); body.append('file', file); body.append('name', name); body.append('base_pack_id', base); return request<{ profile: HandwritingProfile; preview_svg: string; warnings: string[] }>('/api/handwriting/clone-from-photo', { method: 'POST', body }); },
   selectPhotoReuse: (id: string) => request<{ explicit_reuse: boolean }>(`/api/handwriting/profiles/${encodeURIComponent(id)}/select-reuse`, { method: 'POST' }),
 
-  plotterSheetPreview: (editor: EditorDocument) => request<{page_id: string; strokes: number[][][]; work_offsets: number[][][] | null}>('/api/plotter/sheet/preview', {method:'POST', body:JSON.stringify({editor})}),
-  plotterSheetPrepare: (editor: EditorDocument) => request<{prepared:boolean}>('/api/plotter/sheet/prepare', {method:'POST', body:JSON.stringify({editor})}),
+  plotterSheetPreview: (editor: EditorDocument, continuous = false) => request<{page_id: string; strokes: number[][][]; work_offsets: number[][][] | null}>('/api/plotter/sheet/preview', {method:'POST', body:JSON.stringify({editor,continuous})}),
+  plotterSheetPrepare: (editor: EditorDocument, continuous = false) => request<{prepared:boolean}>('/api/plotter/sheet/prepare', {method:'POST', body:JSON.stringify({editor,continuous})}),
   plotterSheetConfirm: () => request<SheetJobStatus>('/api/plotter/sheet/confirm', {method:'POST', body:JSON.stringify({confirmed:true})}),
   plotterSheetCancel: () => request<{prepared:boolean}>('/api/plotter/sheet/cancel', {method:'POST'}),
   plotterSheetJob: () => request<SheetJobStatus>('/api/plotter/sheet/job'),
   plotterSheetPause: () => request<SheetJobStatus>('/api/plotter/pause', {method:'POST'}),
   plotterSheetResume: () => request<SheetJobStatus>('/api/plotter/resume', {method:'POST'}),
   plotterSheetRaise: () => request<SheetJobStatus>('/api/plotter/sheet/raise-after-stop', {method:'POST', body:JSON.stringify({confirmed:true})}),
+  plotterPdfInfo: (file: File) => { const body = new FormData(); body.append('file',file); return request<{pages:number}>('/api/plotter/sheet/pdf/info', {method:'POST',body}); },
+  plotterPdfTrace: (file: File, page: number, mode: 'vector' | 'scan', ink: string, tolerance: number) => { const body = new FormData(); body.append('file',file); body.append('page_number',String(page)); body.append('mode',mode); body.append('ink',ink); body.append('tolerance',String(tolerance)); return request<PdfTrace>('/api/plotter/sheet/pdf/trace', {method:'POST',body}); },
+  plotterPdfPrepare: (trace_id: string) => request<{prepared:boolean}>('/api/plotter/sheet/pdf/prepare', {method:'POST',body:JSON.stringify({trace_id,reviewed:true})}),
   plotterSheet: () => request<SheetState>('/api/plotter/sheet'),
   plotterSheetStart: () => request<SheetState>('/api/plotter/sheet/start', {method:'POST', body:JSON.stringify({width:210, height:297})}),
   plotterSheetJog: (x: number, y: number) => request<SheetState>('/api/plotter/sheet/jog', {method:'POST', body:JSON.stringify({x,y})}),

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useEditorStore } from '../store/useEditorStore';
+import { useWritingModeStore } from '../store/useWritingModeStore';
 import { SheetPreview } from './SheetPreview';
 import { SheetWizard } from './SheetWizard';
+import { PdfPrint } from './PdfPrint';
 import { api, type CalibrationState, type PlotterSnapshot, type SheetState, type SheetJobStatus } from '../lib/api';
 
 type Snapshot = PlotterSnapshot;
@@ -14,13 +16,16 @@ const card = 'rounded-card border border-hairline bg-surface p-5 shadow-card';
 const coord = (value: number | null | undefined) => value == null ? '—' : value.toFixed(2);
 
 export function PlotterView() {
+  const continuous = useWritingModeStore(s => s.continuous);
   const [tab, setTab] = useState<'control' | 'terminal'>('control');
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [sheetJob, setSheetJob] = useState<SheetJobStatus | null>(null);
   const [prepared, setPrepared] = useState(false);
+  const [preparedKind, setPreparedKind] = useState<'editor' | 'pdf' | null>(null);
   const [blConfirmed, setBlConfirmed] = useState(false);
   const editor = useEditorStore(s => s.history.present);
   const preparedEditor = useRef<typeof editor | null>(null);
+  const preparedContinuous = useRef(continuous);
   const [wizard, setWizard] = useState<CalibrationState | null>(null);
   const [upCommand, setUpCommand] = useState('');
   const [downCommand, setDownCommand] = useState('');
@@ -49,7 +54,7 @@ export function PlotterView() {
     !connected && 'подключите плоттер',
     !sheet?.saved && 'выполните калибровку листа',
     !snapshot?.pen_calibrated && 'выполните калибровку пера',
-    !hasText && 'добавьте текст на активную страницу редактора',
+    !hasText && preparedKind !== 'pdf' && 'добавьте текст на активную страницу редактора',
     !prepared && 'подготовьте задание',
     !blConfirmed && 'подтвердите левый нижний угол BL',
   ].filter(Boolean);
@@ -65,7 +70,7 @@ export function PlotterView() {
   const connectPort = () => action(async () => { setSettings(null); const connectedSnapshot = await api.plotterConnect({ port, baud, transport, channel, pen_raised_confirmed: true }); setSnapshot(connectedSnapshot); setProfile(p => ({...p, no_limit_switches: connectedSnapshot.no_limit_switches})); setSettings(await api.plotterSettings()); setSnapshot(await api.plotterSnapshot()); });
   useEffect(() => { void api.plotterPorts().then(setPorts).catch(() => undefined); void api.plotterSnapshot().then(s => { setSnapshot(s); if (s.connected) setProfile(p => ({ ...p, no_limit_switches: s.no_limit_switches })); }).catch(() => undefined); void api.plotterCalibration().then(setWizard).catch(() => undefined); }, []);
   useEffect(() => { if (!connected) setPrepared(false); }, [connected]);
-  useEffect(() => { if (preparedEditor.current && preparedEditor.current !== editor) { preparedEditor.current = null; setPrepared(false); setBlConfirmed(false); void api.plotterSheetCancel().catch(() => undefined); } }, [editor]);
+  useEffect(() => { if (preparedEditor.current && (preparedEditor.current !== editor || preparedContinuous.current !== continuous)) { preparedEditor.current = null; setPrepared(false); setPreparedKind(null); setBlConfirmed(false); void api.plotterSheetCancel().catch(() => undefined); } }, [editor, continuous]);
   useEffect(() => {
     if (!connected) return;
     const timer = window.setInterval(() => { void api.plotterSnapshot().then(setSnapshot).catch(() => undefined); void api.plotterSheetJob().then(setSheetJob).catch(() => undefined); }, 700);
@@ -129,14 +134,15 @@ export function PlotterView() {
         {printReasons.length > 0 && <p className="mt-2 text-xs text-secondary">Необходимо: {printReasons.join('; ')}.</p>}
         {prepared && <label className="mt-3 block text-xs"><input type="checkbox" checked={blConfirmed} onChange={e => setBlConfirmed(e.target.checked)}/> Подтверждаю: перо подведено к левому нижнему углу BL</label>}
         <div className="mt-3 flex flex-wrap gap-2">
-          <button className={button} disabled={!connected || !sheet?.saved || !snapshot?.pen_calibrated || !hasText || busy || running || prepared} onClick={() => void action(async () => { await api.plotterSheetPrepare(editor); if (useEditorStore.getState().history.present !== editor) { await api.plotterSheetCancel(); throw new Error('Страница изменилась: подготовьте задание заново'); } preparedEditor.current = editor; setPrepared(true); setBlConfirmed(false); setSnapshot(await api.plotterSnapshot()); })}>Подготовить · поднять перо</button>
-          <button className={button} disabled={!prepared || !blConfirmed || busy || running} onClick={() => { if (!window.confirm('Подведите перо к левому нижнему углу листа. Подтвердить BL и начать печать?')) return; void action(async () => { preparedEditor.current = null; setPrepared(false); setBlConfirmed(false); setSheetJob(await api.plotterSheetConfirm()); }); }}>Писать</button>
-          <button className={button} disabled={!prepared || busy} onClick={() => void action(async () => { await api.plotterSheetCancel(); preparedEditor.current = null; setPrepared(false); setBlConfirmed(false); })}>Отменить подготовку</button>
+          <button className={button} disabled={!connected || !sheet?.saved || !snapshot?.pen_calibrated || !hasText || busy || running || prepared} onClick={() => void action(async () => { await api.plotterSheetPrepare(editor, continuous); if (useEditorStore.getState().history.present !== editor || useWritingModeStore.getState().continuous !== continuous) { await api.plotterSheetCancel(); throw new Error('Страница изменилась: подготовьте задание заново'); } preparedEditor.current = editor; preparedContinuous.current = continuous; setPrepared(true); setPreparedKind('editor'); setBlConfirmed(false); setSnapshot(await api.plotterSnapshot()); })}>Подготовить · поднять перо</button>
+          <button className={button} disabled={!prepared || !blConfirmed || !connected || !sheet?.saved || !snapshot?.pen_calibrated || !!snapshot?.desynced || busy || running} onClick={() => { if (!window.confirm('Подведите перо к левому нижнему углу листа. Подтвердить BL и начать печать?')) return; void action(async () => { preparedEditor.current = null; setPrepared(false); setPreparedKind(null); setBlConfirmed(false); setSheetJob(await api.plotterSheetConfirm()); }); }}>Писать</button>
+          <button className={button} disabled={!prepared || busy} onClick={() => void action(async () => { await api.plotterSheetCancel(); preparedEditor.current = null; setPrepared(false); setPreparedKind(null); setBlConfirmed(false); })}>Отменить подготовку</button>
           <button className={button} disabled={sheetJob?.state !== 'running' || busy} onClick={() => void action(async () => setSheetJob(await api.plotterSheetPause()))}>Пауза</button>
           <button className={button} disabled={sheetJob?.state !== 'paused' || busy} onClick={() => void action(async () => setSheetJob(await api.plotterSheetResume()))}>Продолжить</button>
           <button className={button} disabled={!running || !connected} onClick={() => void action(async () => { setSnapshot(await api.plotterStop()); setSheetJob(await api.plotterSheetJob()); })}>Остановить</button>
           {sheetJob?.state === 'stopped' && sheetJob.can_raise && <button className={button} onClick={() => { if (window.confirm('Действие проверено только на эмуляторе. Сбросить контроллер и поднять перо? Положение будет потеряно.')) void action(async () => { setSheetJob(await api.plotterSheetRaise()); setSnapshot(await api.plotterSnapshot()); }); }}>Поднять перо</button>}
         </div>
+        <PdfPrint disabled={!!running || busy} canPrepare={connected && !!sheet?.saved && !!snapshot?.pen_calibrated && !snapshot?.desynced} onPrepared={() => {preparedEditor.current = null; setPreparedKind('pdf'); setPrepared(true); setBlConfirmed(false); void api.plotterSnapshot().then(setSnapshot);}} onInvalidated={() => {if (prepared) { preparedEditor.current = null; setPrepared(false); setPreparedKind(null); setBlConfirmed(false); void api.plotterSheetCancel().catch(() => undefined); }}} />
         {sheetJob && <p className="mt-3 text-xs">{sheetJob.state === 'paused' ? 'Пауза' : sheetJob.state} · Штрих {sheetJob.stroke} из {sheetJob.strokes} · Отправлено строк {sheetJob.sent} из {sheetJob.total}{sheetJob.error ? ` · ${sheetJob.error}` : ''}{sheetJob.state === 'stopped' && sheetJob.pen_at_stop === 'unknown' ? ' · Положение пера неизвестно; проверьте вручную.' : ''}{sheetJob.state === 'stopped' && sheetJob.pen_at_stop === 'down' && !sheetJob.can_raise ? ' · Стартовые блоки GRBL не подтверждены пустыми; поднимите перо вручную.' : ''}</p>}
       </section>
       <section className={card}><h2 className="font-semibold">Настройки GRBL</h2><p className="mt-2 text-xs">$13: {settings?.['13'] ?? snapshot?.settings?.['13'] ?? '—'} · $21: {settings?.['21'] ?? snapshot?.settings?.['21'] ?? '—'} · $22: {settings?.['22'] ?? snapshot?.settings?.['22'] ?? '—'}</p>{(settings?.['13'] ?? snapshot?.settings?.['13']) === 1 && <button className={`${button} mt-2`} disabled={!connected || !!running || busy || !!snapshot?.desynced} onClick={() => { if (window.confirm('Изменить $13 на 0 и использовать миллиметры?')) void action(async () => { await api.plotterWriteSetting(13, 0); setSettings(await api.plotterSettings()); setSnapshot(await api.plotterSnapshot()); }); }}>Переключить отчёт на мм ($13=0)</button>}<p className="mt-1 text-xs text-secondary">Авточтение после подключения; запись только по подтверждению. Не меняйте параметры без понимания действия.</p><div className="mt-3 flex flex-wrap gap-2"><button className={button} disabled={!connected || !!running || busy || !!snapshot?.desynced} onClick={() => void action(async () => setSettings(await api.plotterSettings()), true)}>Прочитать $$</button></div>{settings && <pre className="mt-3 max-h-32 overflow-auto text-xs">{Object.entries(settings).map(([k,v]) => `$${k}=${v}`).join('\n')}</pre>}<div className="mt-3 grid grid-cols-2 gap-2 text-xs"><label>Номер $<input className={input} type="number" value={settingNumber} onChange={e => setSettingNumber(Number(e.target.value))}/></label><label>Значение<input className={input} type="number" value={settingValue} onChange={e => setSettingValue(Number(e.target.value))}/></label></div><button className={`${button} mt-3`} disabled={!connected || !!running || busy || !!snapshot?.desynced} onClick={() => { if (window.confirm(`Изменить $${settingNumber} на ${settingValue}?`)) void action(() => api.plotterWriteSetting(settingNumber, settingValue), true); }}>Записать настройку</button></section>

@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { useWritingModeStore } from '../store/useWritingModeStore';
 import { GravityInspector } from '../components/layout/GravityInspector';
 import { useHandwritingStore, type ProfileFilter } from '../store/useHandwritingStore';
 import { resolvePen } from '../lib/ink';
@@ -204,6 +205,10 @@ function UniquenessPanel({ profile }: { profile: HandwritingProfile }) {
 }
 
 function LivePreviewCard({ profile }: { profile: HandwritingProfile }) {
+  const continuous = useWritingModeStore(s => s.continuous);
+  const setContinuous = useWritingModeStore(s => s.setContinuous);
+  const rerender = useHandwritingStore(s => s.renderLivePreview);
+  const previewError = useHandwritingStore(s => s.previewError);
   const previewText = useHandwritingStore((s) => s.previewText);
   const setPreviewText = useHandwritingStore((s) => s.setPreviewText);
   const livePreview = useHandwritingStore((s) => s.livePreview);
@@ -319,6 +324,9 @@ function LivePreviewCard({ profile }: { profile: HandwritingProfile }) {
         </svg>
       </div>
 
+      <label className="mt-2 block text-xs"><input type="checkbox" checked={continuous} onChange={e => {setContinuous(e.target.checked); void rerender();}}/> Писать слитно</label>
+      {continuous && <p className="mt-1 text-xs text-secondary">Если безопасно соединить части нельзя, генерация сообщит причину. Вторичные знаки могут писаться отдельно.</p>}
+      {previewError && <p role="alert" className="mt-1 text-xs text-warning">{previewError}</p>}
       <textarea
         aria-label="Текст для проверки почерка"
         value={previewText}
