@@ -18,9 +18,9 @@ MAX_INPUT_POINTS = 100000
 
 def _num(value: float) -> str:
     # Avoid negative zero in commands and do not use exponent notation.
-    if abs(value) < 0.0005:
+    if abs(value) < 0.005:
         value = 0
-    return f"{value:.3f}".rstrip("0").rstrip(".") or "0"
+    return f"{value:.2f}"
 
 
 def _check_page_point(point: Point, calibration: SheetCalibration) -> None:
@@ -73,7 +73,7 @@ def build_sheet_plan(calibration: SheetCalibration, strokes: Sequence[Sequence[P
                 x, y = _mapped(point, calibration)
                 lines.append(f"G1 X{_num(x)} Y{_num(y)} F1000")
         lines.extend(("G1 Z0 F8000", "G4 P0.2"))
-    lines.extend(("G1 Z0 F8000", "G0 X0 Y0 F5000"))
+    lines.extend(("G1 Z0 F8000", "G0 X0.00 Y0.00 F5000"))
     if any(not line or not line.isascii() or len(line) > 79 or "\n" in line for line in lines):
         raise ValueError("Недопустимая длина или формат команды")
     return lines

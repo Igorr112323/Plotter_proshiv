@@ -88,9 +88,9 @@ def test_offline_plan_flips_y_and_preserves_pen_invariant() -> None:
     cal = rotated()
     # Editor's top-left (0,0) is sheet TL. BL becomes work offset (0,0).
     plan = build_sheet_plan(cal, [[(0, 0), (2, 0)], [(10, 297), (10, 296)]])
-    assert plan[:4] == ["G21", "G90", "G1 Z0 F8000", "G0 X0 Y297 F5000"]
-    assert "G0 X10 Y0 F5000" in plan
-    assert plan[-2:] == ["G1 Z0 F8000", "G0 X0 Y0 F5000"]
+    assert plan[:4] == ["G21", "G90", "G1 Z0 F8000", "G0 X0.00 Y297.00 F5000"]
+    assert "G0 X10.00 Y0.00 F5000" in plan
+    assert plan[-2:] == ["G1 Z0 F8000", "G0 X0.00 Y0.00 F5000"]
     pen_is_up = False
     for line in plan:
         assert line and line.isascii() and len(line) <= 79 and "\n" not in line
@@ -111,9 +111,9 @@ def test_offline_plan_flips_y_and_preserves_pen_invariant() -> None:
 def test_offline_plan_rotation_compensates_calibrated_geometry() -> None:
     c = rotated(10)
     plan = build_sheet_plan(c, [[(20, 277), (30, 277)]])
-    travel = next(line for line in plan if line.startswith("G0 X") and line != "G0 X0 Y0 F5000")
+    travel = next(line for line in plan if line.startswith("G0 X") and line != "G0 X0.00 Y0.00 F5000")
     x, y = c.work_offset(20, 20)
-    assert travel == f"G0 X{x:.3f} Y{y:.3f} F5000"
+    assert travel == f"G0 X{x:.2f} Y{y:.2f} F5000"
 
 
 def test_editor_preview_and_machine_coordinates_share_single_y_inversion(client: object) -> None:
@@ -149,7 +149,7 @@ def test_editor_preview_and_machine_coordinates_share_single_y_inversion(client:
     assert result["strokes"][0][0] == [20, 30]  # preview is editor coordinates, Y down
     assert result["work_offsets"][0][0] == pytest.approx(c.work_offset(20, 297 - 30))
     expected_x, expected_y = result["work_offsets"][0][0]
-    assert build_sheet_plan(c, [[(20, 30), (21, 30)]])[3] == f"G0 X{expected_x:.3f} Y{expected_y:.3f} F5000"
+    assert build_sheet_plan(c, [[(20, 30), (21, 30)]])[3] == f"G0 X{expected_x:.2f} Y{expected_y:.2f} F5000"
 
 
 @pytest.mark.parametrize("angle", [5, 10])
