@@ -53,12 +53,8 @@ def plan_editor_strokes(calibration: SheetCalibration, strokes: list[list[Point]
         raise GrblError(str(exc)) from exc
 
 
-def preflight_editor_job(
-    driver: GrblDriver, calibration: SheetCalibration, editor: EditorDocument
-) -> list[str]:
-    """Build the active page's plan; this does not lift, zero or start the machine."""
-    from backend.app.services.handwriting.editor_export import editor_page_strokes
-
+def check_sheet_job(driver: GrblDriver, calibration: SheetCalibration) -> None:
+    """Common hardware and calibration gate for editor and reviewed PDF paths."""
     try:
         calibration = SheetCalibration.model_validate(calibration.model_dump())
     except ValueError as exc:
@@ -79,6 +75,15 @@ def preflight_editor_job(
         raise GrblError("Проверьте $130/$131/$132 = 300")
     if any(driver._settings.get(k, 0) < v for k, v in ((110, 5000), (111, 5000), (112, 8000))):
         raise GrblError("Проверьте $110/$111 ≥ 5000 и $112 ≥ 8000")
+
+
+def preflight_editor_job(
+    driver: GrblDriver, calibration: SheetCalibration, editor: EditorDocument, *, continuous: bool = False
+) -> list[str]:
+    """Build the active page's plan; this does not lift, zero or start the machine."""
+    from backend.app.services.handwriting.editor_export import editor_page_strokes
+
+    check_sheet_job(driver, calibration)
     page = next(page for page in editor.pages if page.id == editor.activePageId)
     if not any(
         isinstance(layer, TextLayer) and layer.visible and layer.text.strip() for layer in page.layers
@@ -86,7 +91,11 @@ def preflight_editor_job(
         raise GrblError("Добавьте текст на активную страницу редактора")
     strokes = [
         stroke
-        for group in editor_page_strokes(page, include_guides=False)
+        for group in (
+            editor_page_strokes(page, include_guides=False, continuous=True)
+            if continuous
+            else editor_page_strokes(page, include_guides=False)
+        )
         for stroke in group.strokes
         if stroke
     ]
@@ -398,32 +407,61 @@ class SheetJobSession:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._prepared: tuple[int, str, list[str], EditorDocument, bool] | None = None
+        self._prepared: (
+            tuple[int, str, list[str], tuple[EditorDocument, bool] | list[list[Point]], bool] | None
+        ) = None
         self.sender: SheetSender | None = None
 
-    def prepare(self, driver: GrblDriver, calibration: SheetCalibration, editor: EditorDocument) -> None:
+    def prepare(
+        self,
+        driver: GrblDriver,
+        calibration: SheetCalibration,
+        editor: EditorDocument,
+        *,
+        continuous: bool = False,
+    ) -> None:
         with self._lock, driver._io:
             self._prepared = None
             driver._check_ready()
             if driver._hold_requested.is_set():
                 raise GrblError("После остановки переподключите плоттер")
-            plan = preflight_editor_job(driver, calibration, editor)
-            driver.set_pen(True)
-            # Reset can execute startup blocks; only permit reset/lift if both are
-            # explicitly reported empty before the job. A missing report is not proof.
-            try:
-                startup = driver._exchange("$N", timeout=5)
-            except GrblError:
-                startup = []
-            startup_blocks = [line.strip() for line in startup if line.strip().startswith(("$N0=", "$N1="))]
-            empty_startup = sorted(startup_blocks) == ["$N0=", "$N1="]
-            self._prepared = (
-                driver.connection_generation,
-                calibration.model_dump_json(),
-                plan,
-                editor.model_copy(deep=True),
-                empty_startup,
-            )
+            plan = preflight_editor_job(driver, calibration, editor, continuous=continuous)
+            self._prepare_plan(driver, calibration, plan, (editor.model_copy(deep=True), continuous))
+
+    def prepare_paths(
+        self, driver: GrblDriver, calibration: SheetCalibration, strokes: list[list[Point]]
+    ) -> None:
+        """Reserve a reviewed PDF trace using the same geometry and hardware checks."""
+        with self._lock, driver._io:
+            self._prepared = None
+            driver._check_ready()
+            if driver._hold_requested.is_set():
+                raise GrblError("После остановки переподключите плоттер")
+            check_sheet_job(driver, calibration)
+            plan = plan_editor_strokes(calibration, strokes)
+            self._prepare_plan(driver, calibration, plan, [[tuple(p) for p in s] for s in strokes])
+
+    def _prepare_plan(
+        self,
+        driver: GrblDriver,
+        calibration: SheetCalibration,
+        plan: list[str],
+        source: tuple[EditorDocument, bool] | list[list[Point]],
+    ) -> None:
+        driver.set_pen(True)
+        try:
+            startup = driver._exchange("$N", timeout=5)
+        except GrblError:
+            startup = []
+        startup_blocks = [line.strip() for line in startup if line.strip().startswith(("$N0=", "$N1="))]
+        empty_startup = sorted(startup_blocks) == ["$N0=", "$N1="]
+        self._prepared = (
+            driver.connection_generation,
+            calibration.model_dump_json(),
+            plan,
+            source,
+            empty_startup,
+        )
 
     def cancel(self) -> None:
         with self._lock:
@@ -438,7 +476,13 @@ class SheetJobSession:
             driver._check_ready()
             if prepared[0] != driver.connection_generation or prepared[1] != calibration.model_dump_json():
                 raise GrblError("Подключение или калибровка изменились; повторите подготовку")
-            if preflight_editor_job(driver, calibration, prepared[3]) != prepared[2]:
+            source = prepared[3]
+            if isinstance(source, tuple):
+                plan = preflight_editor_job(driver, calibration, source[0], continuous=source[1])
+            else:
+                check_sheet_job(driver, calibration)
+                plan = plan_editor_strokes(calibration, source)
+            if plan != prepared[2]:
                 raise GrblError("План изменился; повторите подготовку")
             if driver._pen_state != "up" or not driver.calibrated:
                 raise GrblError("Подъём пера не подтверждён Idle")
