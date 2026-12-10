@@ -879,3 +879,58 @@ def test_hold_is_not_confirmed_just_because_command_was_sent(monkeypatch: pytest
         assert b"~" not in fake.writes and b"\x18" not in fake.writes
     finally:
         driver.disconnect()
+
+
+def test_provisional_sheet_sender_streams_one_line_per_ack(device: tuple[GrblDriver, FakeSerial]) -> None:
+    from datetime import UTC, datetime
+
+    from backend.app.plotter.sheet_calibration import Corners, MachinePoint, SheetCalibration
+    from backend.app.plotter.sheet_sender import SheetSender, plan_editor_strokes
+
+    driver, fake = device
+    driver.read_settings()
+    corners = Corners(
+        bl=MachinePoint(x=1, y=1),
+        br=MachinePoint(x=211, y=1),
+        tl=MachinePoint(x=1, y=298),
+        tr=MachinePoint(x=211, y=298),
+    )
+    calibration = SheetCalibration(
+        sheetWidthMm=210, sheetHeightMm=297, corners=corners, createdAt=datetime.now(UTC), port="COM9"
+    )
+    plan = plan_editor_strokes(calibration, [[(10, 30), (11, 30)]])
+    before = len(fake.writes)
+    sender = SheetSender(driver)
+    sender.run(plan)
+    assert sender.snapshot()["state"] == "completed"
+    assert sender.snapshot()["sent"] == len(plan) and sender.snapshot()["stroke"] == 1
+    writes = fake.writes[before:]
+    commands = [item.decode().strip() for item in writes if item != b"?"]
+    assert commands == plan
+    for index, item in enumerate(writes):
+        if item in (b"G1 Z0 F8000\n", b"G1 Z5 F8000\n"):
+            assert writes[index + 1] == b"?"
+    assert all(len(s) <= 79 and s and "M3" not in s and "M5" not in s for s in commands)
+
+
+def test_provisional_sheet_sender_stops_after_error(device: tuple[GrblDriver, FakeSerial]) -> None:
+    from backend.app.plotter.sheet_sender import SheetSender
+
+    driver, fake = device
+    fake.error_for = "G1 X5.00 Y5.00 F1000"
+    sender = SheetSender(driver)
+    sender.run(
+        [
+            "G21",
+            "G90",
+            "G1 Z0 F8000",
+            "G0 X1.00 Y1.00 F5000",
+            "G1 Z5 F8000",
+            "G1 X5.00 Y5.00 F1000",
+            "G1 X6.00 Y6.00 F1000",
+        ]
+    )
+    assert sender.snapshot()["state"] == "error"
+    assert "error:20" in sender.snapshot()["error"] and "неподдерживаемая" in sender.snapshot()["error"]
+    assert b"G1 X6.00 Y6.00 F1000\n" not in fake.writes
+    assert driver.snapshot()["pen_state"] == "unknown"
