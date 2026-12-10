@@ -705,7 +705,7 @@ def test_sheet_jog_preflight_and_exact_safe_sequence(device: tuple[GrblDriver, F
         with pytest.raises(GrblError, match="шаг"):
             wizard.jog(driver, dx, dy)
     fake.x = 300
-    with pytest.raises(GrblError, match=r"\[2, 298\]"):
+    with pytest.raises(GrblError, match=r"\[1, 299\]"):
         wizard.jog(driver, 1, 0)
 
 
@@ -800,7 +800,7 @@ def test_sheet_jog_uses_wco_for_machine_bounds(device: tuple[GrblDriver, FakeSer
     from backend.app.plotter.sheet_wizard import SheetWizard
 
     driver, fake = device
-    fake.x, fake.y = 298, 100
+    fake.x, fake.y = 299, 100
     fake.wco = (200, 50, 0)
     fake.report_mask = 0
     driver.read_settings()
@@ -808,7 +808,7 @@ def test_sheet_jog_uses_wco_for_machine_bounds(device: tuple[GrblDriver, FakeSer
     wizard = SheetWizard()
     wizard.start(driver, 210, 297)
     before = len(fake.writes)
-    with pytest.raises(GrblError, match=r"\[2, 298\]"):
+    with pytest.raises(GrblError, match=r"\[1, 299\]"):
         wizard.jog(driver, 1, 0)
     assert not any(line.startswith(b"G1 ") for line in fake.writes[before:])
     wizard.jog(driver, -1, 0)

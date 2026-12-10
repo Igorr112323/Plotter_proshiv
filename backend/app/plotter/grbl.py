@@ -695,13 +695,13 @@ class GrblDriver:
                 else:
                     machine_x, machine_y = x, y
                 if not (
-                    2 <= machine_x <= 298
-                    and 2 <= machine_y <= 298
-                    and 2 <= machine_x + dx <= 298
-                    and 2 <= machine_y + dy <= 298
+                    1 <= machine_x <= 299
+                    and 1 <= machine_y <= 299
+                    and 1 <= machine_x + dx <= 299
+                    and 1 <= machine_y + dy <= 299
                 ):
                     raise GrblError(
-                        "Текущая или целевая машинная позиция вне [2, 298] мм (отступ от краёв 2 мм)"
+                        "Текущая или целевая машинная позиция вне [1, 299] мм (отступ от краёв 1 мм)"
                     )
                 self._require_clear_limits(self._status or {}, "XYZ")
 
