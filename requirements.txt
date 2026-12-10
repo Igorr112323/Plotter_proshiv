@@ -9,6 +9,7 @@ python-multipart==0.0.34
 # PDF & Computer Vision
 # PyMuPDF < 2 avoids mandatory onnxruntime / layout extras (~300 MB saved in .exe)
 PyMuPDF==1.26.7
+pypdf==6.1.1
 opencv-python-headless==4.11.0.86
 numpy==2.4.6
 scipy==1.17.1
