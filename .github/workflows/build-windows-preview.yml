@@ -1,0 +1,61 @@
+name: Build InkFlow Studio Preview (Windows)
+
+on:
+  push:
+    branches: ['arena/55b4b607-plotter-proshiv']
+    paths:
+      - 'backend/preview_app.py'
+      - 'backend/preview_main.py'
+      - 'frontend/preview.html'
+      - 'frontend/vite.preview.config.ts'
+      - 'frontend/src/preview/**'
+      - 'InkFlowStudio-Preview.spec'
+      - '.github/workflows/build-windows-preview.yml'
+      - 'tests/test_preview_app.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-preview-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install pyinstaller pytest
+
+      - name: Build minimal preview frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npx vite build --config vite.preview.config.ts
+
+      - name: Run preview unit tests
+        run: pytest tests/test_preview_app.py -q
+
+      - name: Build InkFlowStudio-Preview.exe
+        run: pyinstaller --clean --noconfirm InkFlowStudio-Preview.spec
+
+      - name: Smoke test InkFlowStudio-Preview.exe
+        run: |
+          .\dist\InkFlowStudio-Preview.exe --smoke
+
+      - name: Upload InkFlowStudio-Preview-Windows-x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: InkFlowStudio-Preview-Windows-x64
+          path: dist/InkFlowStudio-Preview.exe
+          if-no-files-found: error
