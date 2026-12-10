@@ -1,0 +1,29 @@
+name: Publish existing Windows preview executable
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download verified build artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run download 48474689337 --name InkFlowStudio-Windows-x64 --dir "$RUNNER_TEMP/windows-preview"
+          test -f "$RUNNER_TEMP/windows-preview/InkFlowStudio.exe"
+      - name: Publish executable as a clearly marked preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create 7d1-preview-eb824cd "$RUNNER_TEMP/windows-preview/InkFlowStudio.exe" \
+            --target eb824cdf2844cde322e42a358d9fad4c1eb44fd6 --prerelease \
+            --title "InkFlow Studio — предварительная сборка 7D-1" \
+            --notes "Предварительная сборка из CI 48474689337. Stage 7D-1 не завершён: слитное письмо для обязательных слов не реализовано; физическая плата не проверялась."
