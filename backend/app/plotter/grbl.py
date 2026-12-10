@@ -358,8 +358,10 @@ class GrblDriver:
 
     def disconnect(self) -> None:
         if self._running:
-            self.stop()
+            raise GrblError("Сначала остановите задание и дождитесь завершения отправки")
         with self._io, self._write_lock:
+            if self._running:
+                raise GrblError("Сначала остановите задание и дождитесь завершения отправки")
             if self.device is not None:
                 self.device.close()
                 self.device = None
@@ -461,6 +463,7 @@ class GrblDriver:
             self._desynced = True
             raise GrblError(f"Авария плоттера: {line}")
         if line.lower().startswith("error:"):
+            self._pen_state = "unknown"
             raise GrblError(f"Ошибка GRBL: {line}")
         if line.lower() == "ok":
             return "ok"

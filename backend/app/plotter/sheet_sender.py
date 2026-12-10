@@ -1,12 +1,12 @@
 """Serial one-command-at-a-time sender for calibrated sheet jobs.
 
-This module is intentionally not reachable from the API until session and control
-integration is complete. It takes generated plans, never raw user G-code.
+It takes generated plans, never raw user G-code.
 """
 
 from __future__ import annotations
 
 import contextlib
+import functools
 import re
 import threading
 import time
@@ -93,13 +93,24 @@ def preflight_editor_job(
     return plan_editor_strokes(calibration, strokes)
 
 
+def _control_serialized(method: Any) -> Any:
+    @functools.wraps(method)
+    def guarded(self: Any, *args: Any, **kwargs: Any) -> Any:
+        with self._control_lock:
+            return method(self, *args, **kwargs)
+
+    return guarded
+
+
 class SheetSender:
     def __init__(self, driver: GrblDriver) -> None:
         self.driver = driver
         self._lock = threading.RLock()
+        self._control_lock = threading.Lock()
         self._pause = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._held_pen = "unknown"
         self.state: dict[str, Any] = {
             "state": "idle",
             "sent": 0,
@@ -182,12 +193,14 @@ class SheetSender:
             self._thread = threading.Thread(target=self.run, args=(list(lines),), daemon=True)
             self._thread.start()
 
+    @_control_serialized
     def pause(self) -> None:
         with self._lock:
             if self.state["state"] != "running":
                 raise GrblError("Нет выполняемого задания")
             self.state["state"] = "pausing"
             self._pause.set()
+            self._held_pen = self.driver._pen_state
         try:
             self.driver.request_hold()
         except GrblError:
@@ -199,6 +212,7 @@ class SheetSender:
         with self._lock:
             self.state["state"] = "paused"
 
+    @_control_serialized
     def resume(self) -> None:
         driver = self.driver
         with self._lock:
@@ -216,9 +230,10 @@ class SheetSender:
                 while time.monotonic() < deadline:
                     status = driver._status_locked(timeout=deadline - time.monotonic())
                     if status["state"].lower() in ("idle", "run"):
-                        driver._hold_requested.clear()
-                        self._pause.clear()
                         with self._lock:
+                            driver._hold_requested.clear()
+                            driver._pen_state = self._held_pen
+                            self._pause.clear()
                             self.state["state"] = "running"
                         return
                     time.sleep(0.1)
@@ -233,16 +248,90 @@ class SheetSender:
                 self.state["error"] = "Продолжение не подтверждено; запрошена остановка"
             raise
 
+    @_control_serialized
     def stop(self) -> None:
         with self._lock:
             if self.state["state"] not in ("running", "paused", "pausing"):
                 raise GrblError("Нет выполняемого задания")
+            if self.state["state"] == "running":
+                self._held_pen = self.driver._pen_state
             self.state["state"] = "stopping"
             self._pause.set()
             self._stop.set()
-        self.driver.request_hold()
+        try:
+            self.driver.request_hold()
+        except GrblError:
+            with self._lock:
+                self.state["state"] = "error"
+                self.state["error"] = "Hold не подтверждён; отправка остановлена, проверьте контроллер"
+            if self._thread:
+                self._thread.join(6)
+            if not self._thread or not self._thread.is_alive():
+                self.driver._running = False
+            raise
         with self._lock:
             self.state["state"] = "stopped"
+            self.state["pen_at_stop"] = self._held_pen
+        if self._thread:
+            self._thread.join(6)
+        if not self._thread or not self._thread.is_alive():
+            self.driver._running = False
+
+    @_control_serialized
+    def raise_after_stop(self) -> None:
+        driver = self.driver
+        with self._lock:
+            if self.state["state"] != "stopped" or self.state.get("pen_at_stop") != "down":
+                raise GrblError("Нет подтверждённой остановки с опущенным пером")
+            self.state["state"] = "raising"
+            self.state["pen_at_stop"] = "unknown"
+        if self._thread:
+            self._thread.join(6)
+            if self._thread.is_alive():
+                raise GrblError("Отправитель не завершился; подъём не отправлен")
+        with driver._io:
+            try:
+                status = driver._status_locked(timeout=3)
+                if status["state"].lower() != "hold:0" or not driver._hold_confirmed:
+                    raise GrblError("Ожидалось полное завершение удержания Hold:0")
+                with driver._write_lock:
+                    if driver.device is None or driver.device.write(b"\x18") != 1:
+                        raise GrblError("Сброс не отправлен")
+                    driver._log.append("> Ctrl-X")
+                driver._pen_state = "unknown"
+                driver._desynced = True
+                driver._report_mm_verified = False
+                driver._wco = None
+                driver._status = None
+                deadline = time.monotonic() + 5
+                while not driver._line(deadline).lower().startswith("grbl "):
+                    pass
+                driver._hold_requested.clear()
+                driver._hold_confirmed = False
+                for line in ("$X", "G21", "G91", "G1 Z-5 F8000", "G90"):
+                    driver._exchange(line, timeout=5)
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    state = driver._status_locked(timeout=deadline - time.monotonic())["state"].lower()
+                    if state == "idle":
+                        driver._pen_state = "up"
+                        with self._lock:
+                            self.state["state"] = "stopped"
+                            self.state["error"] = (
+                                "Положение потеряно, переподключите плоттер и подтвердите угол листа заново"
+                            )
+                        return
+                    if state.startswith(("alarm", "hold", "door", "sleep")):
+                        raise GrblError(f"Подъём не подтверждён: {state}")
+                    time.sleep(0.1)
+                raise GrblError("Подъём не подтверждён Idle")
+            except Exception as exc:
+                driver._pen_state = "unknown"
+                driver._desynced = True
+                with self._lock:
+                    self.state["state"] = "error"
+                    self.state["error"] = f"Подъём не подтверждён: {exc}; переподключите плоттер"
+                raise GrblError(self.state["error"]) from exc
 
     def run(self, lines: list[str]) -> None:
         """Execute a previously generated plan synchronously; not an API entrypoint."""
@@ -258,21 +347,26 @@ class SheetSender:
                 }
         try:
             for line in lines:
-                if line.startswith("G0 ") and self.driver._pen_state != "up":
-                    raise GrblError("Холостой ход запрещён: подъём пера не подтверждён Idle")
-                if line in ("G1 Z0 F8000", "G1 Z5 F8000"):
-                    self.driver._pen_state = "unknown"
+                self._wait_permission()
+                with self._lock:
+                    if line.startswith("G0 ") and self.driver._pen_state != "up":
+                        raise GrblError("Холостой ход запрещён: подъём пера не подтверждён Idle")
+                    if line.startswith("G1 X") and self.driver._pen_state != "down":
+                        raise GrblError("Письмо запрещено: опускание пера не подтверждено Idle")
+                    if line in ("G1 Z0 F8000", "G1 Z5 F8000"):
+                        self.driver._pen_state = "unknown"
                 self._send(line)
                 with self._lock:
                     self.state["sent"] += 1
                 if line.startswith(("G0 ", "G1 ", "G4 ")):
                     self._idle()
-                if line == "G1 Z0 F8000":
-                    self.driver._pen_state = "up"
-                elif line == "G1 Z5 F8000":
-                    self.driver._pen_state = "down"
-                    with self._lock:
-                        self.state["stroke"] += 1
+                with self._lock:
+                    if not self._pause.is_set() and not self._stop.is_set():
+                        if line == "G1 Z0 F8000":
+                            self.driver._pen_state = "up"
+                        elif line == "G1 Z5 F8000":
+                            self.driver._pen_state = "down"
+                            self.state["stroke"] += 1
             while True:
                 self._wait_permission()
                 with self._lock:
@@ -290,16 +384,17 @@ class SheetSender:
                     self.state["state"] = "error"
                     self.state["error"] = explain_error(str(exc))
         finally:
-            with self.driver._state_lock:
-                self.driver._running = False
+            with self._lock, self.driver._state_lock:
+                if self.state["state"] != "stopping":
+                    self.driver._running = False
 
 
 class SheetJobSession:
-    """Session and BL preflight for the provisional sender, not yet wired to API."""
+    """Prepare and launch one session-specific, BL-confirmed editor job."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._prepared: tuple[int, str, list[str]] | None = None
+        self._prepared: tuple[int, str, list[str], EditorDocument] | None = None
         self.sender: SheetSender | None = None
 
     def prepare(self, driver: GrblDriver, calibration: SheetCalibration, editor: EditorDocument) -> None:
@@ -310,7 +405,12 @@ class SheetJobSession:
                 raise GrblError("После остановки переподключите плоттер")
             plan = preflight_editor_job(driver, calibration, editor)
             driver.set_pen(True)
-            self._prepared = (driver.connection_generation, calibration.model_dump_json(), plan)
+            self._prepared = (
+                driver.connection_generation,
+                calibration.model_dump_json(),
+                plan,
+                editor.model_copy(deep=True),
+            )
 
     def cancel(self) -> None:
         with self._lock:
@@ -325,6 +425,8 @@ class SheetJobSession:
             driver._check_ready()
             if prepared[0] != driver.connection_generation or prepared[1] != calibration.model_dump_json():
                 raise GrblError("Подключение или калибровка изменились; повторите подготовку")
+            if preflight_editor_job(driver, calibration, prepared[3]) != prepared[2]:
+                raise GrblError("План изменился; повторите подготовку")
             if driver._pen_state != "up" or not driver.calibrated:
                 raise GrblError("Подъём пера не подтверждён Idle")
             x, y, frame, offset = driver.capture_report_xy()

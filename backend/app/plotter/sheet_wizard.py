@@ -142,6 +142,7 @@ class SheetWizard:
 
     def finish(self, driver: GrblDriver) -> dict[str, Any]:
         with self._lock, driver._io:
+            driver._check_ready()
             if (
                 self._draft is None
                 or self._generation != driver.connection_generation
@@ -187,7 +188,9 @@ class SheetWizard:
             return self.state(driver)
 
     def reset(self, driver: GrblDriver) -> dict[str, Any]:
-        with self._lock:
+        with self._lock, driver._io:
+            if driver._running:
+                raise GrblError("Нельзя менять калибровку во время задания")
             try:
                 reset_calibration()
             except OSError as exc:

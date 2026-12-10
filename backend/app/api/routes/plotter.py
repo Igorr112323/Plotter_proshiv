@@ -12,12 +12,14 @@ from backend.app.plotter.calibration import CalibrationWizard
 from backend.app.plotter.grbl import Bounds, GrblDriver, GrblError, PenConfig, list_serial_ports
 from backend.app.plotter.sheet_calibration import load_calibration
 from backend.app.plotter.sheet_plan import build_sheet_plan
+from backend.app.plotter.sheet_sender import SheetJobSession
 from backend.app.plotter.sheet_wizard import SheetWizard
 
 router = APIRouter(prefix="/plotter", tags=["plotter"])
 driver = GrblDriver()
 wizard = CalibrationWizard()
 sheet_wizard = SheetWizard()
+sheet_job = SheetJobSession()
 
 
 def _call(function: Any, *args: Any, **kwargs: Any) -> Any:
@@ -92,6 +94,7 @@ def connect(body: ConnectRequest) -> dict[str, Any]:
 @router.post("/disconnect")
 def disconnect() -> dict[str, Any]:
     _call(driver.disconnect)
+    sheet_job.cancel()
     return driver.snapshot()
 
 
@@ -169,19 +172,28 @@ def run(body: RunRequest) -> dict[str, Any]:
 
 @router.post("/pause")
 def pause() -> dict[str, Any]:
+    if sheet_job.sender:
+        _call(sheet_job.sender.pause)
+        return sheet_job.sender.snapshot()
     _call(driver.pause)
     return driver.snapshot()
 
 
 @router.post("/resume")
 def resume() -> dict[str, Any]:
+    if sheet_job.sender:
+        _call(sheet_job.sender.resume)
+        return sheet_job.sender.snapshot()
     _call(driver.resume)
     return driver.snapshot()
 
 
 @router.post("/stop")
 def stop() -> dict[str, Any]:
-    _call(driver.request_hold)
+    if sheet_job.sender and sheet_job.sender.snapshot()["state"] in {"running", "paused", "pausing"}:
+        _call(sheet_job.sender.stop)
+    else:
+        _call(driver.request_hold)
     return driver.snapshot()
 
 
@@ -327,3 +339,50 @@ def sheet_preview(body: SheetPreviewRequest) -> dict:
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"page_id": page.id, "strokes": strokes, "work_offsets": offsets}
+
+
+class SheetConfirmRequest(BaseModel):
+    confirmed: bool = False
+
+
+@router.post("/sheet/prepare")
+def sheet_prepare(body: SheetPreviewRequest) -> dict:
+    calibration = load_calibration()
+    if calibration is None:
+        raise HTTPException(status_code=409, detail="Сначала откалибруйте лист")
+    _call(sheet_job.prepare, driver, calibration, body.editor)
+    return {"prepared": True}
+
+
+@router.post("/sheet/confirm")
+def sheet_confirm(body: SheetConfirmRequest) -> dict:
+    with sheet_job._lock, driver._io:
+        calibration = load_calibration()
+        if calibration is None:
+            sheet_job.cancel()
+            raise HTTPException(status_code=409, detail="Калибровка листа отсутствует")
+        sender = _call(sheet_job.confirm, driver, calibration, confirmed=body.confirmed)
+        return sender.snapshot()
+
+
+@router.post("/sheet/cancel")
+def sheet_cancel() -> dict:
+    sheet_job.cancel()
+    return {"prepared": False}
+
+
+@router.get("/sheet/job")
+def sheet_job_status() -> dict:
+    return (
+        sheet_job.sender.snapshot()
+        if sheet_job.sender
+        else {"state": "idle", "sent": 0, "total": 0, "stroke": 0, "strokes": 0, "error": None}
+    )
+
+
+@router.post("/sheet/raise-after-stop")
+def sheet_raise_after_stop(body: SheetConfirmRequest) -> dict:
+    if not body.confirmed or sheet_job.sender is None:
+        raise HTTPException(status_code=400, detail="Подтвердите сброс и подъём пера")
+    _call(sheet_job.sender.raise_after_stop)
+    return sheet_job.sender.snapshot()
