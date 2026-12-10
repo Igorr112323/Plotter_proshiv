@@ -125,6 +125,25 @@ def run_smoke(host: str, port: int, smoke_out: str | None) -> int:
     exit_code = 0
     report: dict[str, object] = {}
     try:
+        import fitz
+        import numpy as np
+
+        from backend.app.services.pdf_trace.content import extract_content_paths
+        from backend.app.services.pdf_trace.raster import trace_centerlines
+
+        mask = np.zeros((12, 12), dtype=bool)
+        mask[5, 2:10] = True
+        with fitz.open() as smoke_pdf:
+            smoke_page = smoke_pdf.new_page(width=72, height=72)
+            shape = smoke_page.new_shape()
+            shape.draw_line((10, 10), (20, 20))
+            shape.finish(color=(0.1, 0.2, 0.6), closePath=False)
+            shape.commit()
+            report["pdf_trace_ok"] = len(extract_content_paths(smoke_page)) == 1 and bool(
+                trace_centerlines(mask)
+            )
+        if not report["pdf_trace_ok"]:
+            raise RuntimeError("Проверка трассировки PDF не прошла")
         app = create_app(get_frontend_dist())
         server = EmbeddedServer(app, host=host, port=port, log_level="error")
         url = server.start(timeout=15.0)

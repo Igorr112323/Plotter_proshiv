@@ -40,6 +40,10 @@ hiddenimports = (
         "brotli",
         "_brotli",
         "skimage.morphology._skeletonize_cy",
+        "backend.app.services.pdf_trace.content",
+        "backend.app.services.pdf_trace.raster",
+        "backend.app.services.handwriting.continuous_word",
+        "pypdf",
     ]
 )
 

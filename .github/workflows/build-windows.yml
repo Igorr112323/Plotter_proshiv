@@ -138,7 +138,7 @@ jobs:
             throw "Frozen .exe smoke test failed with exit code $($proc.ExitCode)"
           }
           $report = Get-Content $smokeOut -Raw | ConvertFrom-Json
-          if (-not $report.frontend_ok -or $report.health.status -ne 'ok') {
+          if (-not $report.frontend_ok -or -not $report.pdf_trace_ok -or $report.health.status -ne 'ok') {
             throw "Smoke report invalid: $($report | ConvertTo-Json -Compress)"
           }
           Write-Host "Frozen smoke OK: $($report.health.app_name) v$($report.health.version)"
