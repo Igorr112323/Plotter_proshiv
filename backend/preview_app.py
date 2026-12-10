@@ -61,7 +61,7 @@ def find_my_handwriting_profile(db_path: Path | None = None) -> ProfileLookupRes
             message="Профиль «Мой почерк» пока не подключён.",
         )
 
-    uri = f"file:{path.as_posix()}?mode=ro"
+    uri = f"{path.resolve().as_uri()}?mode=ro"
     try:
         conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
         conn.row_factory = sqlite3.Row
