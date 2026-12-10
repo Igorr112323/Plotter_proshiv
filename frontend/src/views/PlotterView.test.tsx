@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PlotterView } from './PlotterView';
+import { useEditorStore } from '../store/useEditorStore';
 
 const { mock } = vi.hoisted(() => ({ mock: {
-  plotterSheet: vi.fn(), plotterPorts: vi.fn(), plotterSnapshot: vi.fn(), plotterConnect: vi.fn(), plotterSettings: vi.fn(), plotterStatus: vi.fn(), plotterProfile: vi.fn(), plotterJog: vi.fn(), plotterCalibration: vi.fn(), plotterCalibrationStart: vi.fn(), plotterCalibrationTest: vi.fn(), plotterCalibrationObserve: vi.fn(), plotterTerminal: vi.fn(),
+  plotterSheetPrepare: vi.fn(), plotterSheetConfirm: vi.fn(), plotterSheetCancel: vi.fn(), plotterSheetJob: vi.fn(), plotterSheetPause: vi.fn(), plotterSheetResume: vi.fn(), plotterSheet: vi.fn(), plotterPorts: vi.fn(), plotterSnapshot: vi.fn(), plotterConnect: vi.fn(), plotterSettings: vi.fn(), plotterStatus: vi.fn(), plotterProfile: vi.fn(), plotterJog: vi.fn(), plotterCalibration: vi.fn(), plotterCalibrationStart: vi.fn(), plotterCalibrationTest: vi.fn(), plotterCalibrationObserve: vi.fn(), plotterTerminal: vi.fn(),
 } }));
 vi.mock('../lib/api', () => ({ api: mock }));
 const empty = { connected: false, desynced: false, report_mm_verified: false, status: null, job: { state: 'idle', total: 0, acked: 0, error: null } };
@@ -11,7 +12,7 @@ const connected = { ...empty, connected: true, no_limit_switches: true, pen_cali
 const ready = { ...connected, report_mm_verified: true };
 
 describe('Панель GRBL', () => {
-  beforeEach(() => { vi.clearAllMocks(); mock.plotterSheet.mockResolvedValue({saved:null,draft:null}); mock.plotterPorts.mockResolvedValue([{port: 'COM9', description: 'CH340'}]); mock.plotterSnapshot.mockResolvedValueOnce(empty).mockResolvedValue(ready); mock.plotterCalibration.mockResolvedValue({initial: null, next_index: 0, pending: null, candidates: [], observations: []}); mock.plotterConnect.mockResolvedValue(connected); mock.plotterSettings.mockResolvedValue({'13': 0}); mock.plotterStatus.mockResolvedValue({...connected, report_mm_verified: true}); mock.plotterProfile.mockResolvedValue({status: 'ok'}); mock.plotterJog.mockResolvedValue({status: 'ok'}); });
+  beforeEach(() => { useEditorStore.getState().loadDocument(null); vi.clearAllMocks(); mock.plotterSheetJob.mockResolvedValue({state:'idle', sent:0,total:0,stroke:0,strokes:0,error:null}); mock.plotterSheet.mockResolvedValue({saved:null,draft:null}); mock.plotterPorts.mockResolvedValue([{port: 'COM9', description: 'CH340'}]); mock.plotterSnapshot.mockResolvedValueOnce(empty).mockResolvedValue(ready); mock.plotterCalibration.mockResolvedValue({initial: null, next_index: 0, pending: null, candidates: [], observations: []}); mock.plotterConnect.mockResolvedValue(connected); mock.plotterSettings.mockResolvedValue({'13': 0}); mock.plotterStatus.mockResolvedValue({...connected, report_mm_verified: true}); mock.plotterProfile.mockResolvedValue({status: 'ok'}); mock.plotterJog.mockResolvedValue({status: 'ok'}); });
   it('предупреждает перед подключением и читает настройки только после открытия', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<PlotterView />);
@@ -54,4 +55,27 @@ describe('Панель GRBL', () => {
     await waitFor(() => expect(screen.getByLabelText('История терминала')).toHaveTextContent('[VER:1.3a]'));
     vi.restoreAllMocks();
   });
+  it('подготавливает страницу и отправляет подтверждение BL кнопкой Писать', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    useEditorStore.getState().loadDocument({activePageId:'p',pages:[{id:'p',name:'P',guides:[],layers:[{id:'t',name:'T',type:'text',visible:true,locked:false,x:1,baseline:20,width:100,text:'Привет',profileId:'p',xHeight:2,ascender:2,descender:1}]}]});
+    mock.plotterSnapshot.mockReset(); mock.plotterSnapshot.mockResolvedValue({...ready, pen_calibrated:true, pen_z_bounds:{min:-10,max:10}});
+    mock.plotterSheet.mockResolvedValue({saved:{sheetWidthMm:210,sheetHeightMm:297,createdAt:'2026-01-01',port:'COM9',corners:{}},draft:null});
+    mock.plotterSheetPrepare.mockResolvedValue({prepared:true});
+    mock.plotterSheetConfirm.mockResolvedValue({state:'running',sent:2,total:10,stroke:1,strokes:4,error:null});
+    render(<PlotterView />);
+    expect(screen.getByRole('button',{name:'Писать'})).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('button',{name:'Подготовить · поднять перо'})).toBeEnabled());
+    fireEvent.click(screen.getByRole('button',{name:'Подготовить · поднять перо'}));
+    await waitFor(() => expect(screen.getByLabelText(/Подтверждаю: перо подведено/)).toBeInTheDocument());
+    expect(screen.getByRole('button',{name:'Писать'})).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/Подтверждаю: перо подведено/));
+    await waitFor(() => expect(screen.getByRole('button',{name:'Писать'})).toBeEnabled());
+    expect(mock.plotterSheetConfirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'Писать'}));
+    await waitFor(() => expect(mock.plotterSheetConfirm).toHaveBeenCalledTimes(1));
+    expect(screen.getByText(/Штрих 1 из 4/)).toBeInTheDocument();
+    expect(screen.getByRole('button',{name:'Остановить'})).toBeEnabled();
+    vi.restoreAllMocks();
+  });
+
 });
