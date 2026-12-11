@@ -3,11 +3,14 @@ name: Build Windows EXE
 on:
   push:
     branches: [main, "arena/**"]
+    tags: ["v*"]
   workflow_dispatch:
 
 jobs:
   build-windows:
     runs-on: windows-latest
+    permissions:
+      contents: write
     env:
       PYTHONUTF8: "1"
       PYTHONIOENCODING: "utf-8"
