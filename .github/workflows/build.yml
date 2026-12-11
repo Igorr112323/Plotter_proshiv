@@ -23,7 +23,7 @@ jobs:
           pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Run tests
-        run: pytest tests/ -q
+        run: python -m pytest tests/ -v --tb=long
 
       - name: Build EXE
         run: python -m PyInstaller --clean --noconfirm PlotterText.spec
