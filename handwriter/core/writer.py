@@ -121,12 +121,12 @@ class Writer:
                             careful: bool):
         """Return (points_transform_fn, width_scale, advance)."""
         v = self.var
-        slant = math.radians(self.s.slant_deg + rng.signed(0.6 + 1.1 * v))
+        slant = math.radians(self.s.slant_deg + rng.signed(1.2 + 1.5 * v))
         rot = math.radians(rng.signed(0.3 + 0.6 * v))
-        sx = 1.0 + rng.signed(0.018 + 0.04 * v) - (0.03 if careful else 0.0)
-        sy = 1.0 + rng.signed(0.022 + 0.045 * v)
+        sx = 1.0 + rng.signed(0.02 + 0.05 * v) - (0.03 if careful else 0.0)
+        sy = 1.0 + rng.signed(0.03 + 0.05 * v)
         dy = rng.gauss(0.0, 0.045 + 0.08 * v) * self.xh * 0.28  # baseline breathing
-        width_scale = 1.0   # нажатие всегда одинаковое
+        width_scale = 1.0 + rng.signed(0.02 + 0.04 * v)  # лёгкая живость толщины
 
         # contour noise in glyph units — длинная волна, без «дрожи»
         wob_amp = (0.0010 + 0.002 * v) * (1.6 if careful else 1.0)
@@ -194,8 +194,10 @@ class Writer:
         # по её касательной, вошли в следующую по её касательной.
         # Без случайных провисов — только живая траектория.
         k = dist * (0.55 + 0.15 * rng.uniform(0, 1))
-        m0 = (exit_dir[0] * k, exit_dir[1] * k)
-        m1 = (entry_dir[0] * k, entry_dir[1] * k)
+        # лёгкий случайный прогиб — как у руки: дуга чуть «дышит»
+        sag = rng.signed(0.03 + 0.03 * self.var) * self.xh
+        m0 = (exit_dir[0] * k, exit_dir[1] * k + sag)
+        m1 = (entry_dir[0] * k, entry_dir[1] * k + sag)
         pts = hermite(exit_p, m0, entry_p, m1, samples=18)
         # tiny lateral wobble on the connector
         n = Noise1D(rng.derive(9), wavelength=dist * 0.6,
