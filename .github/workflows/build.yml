@@ -8,6 +8,9 @@ on:
 jobs:
   build-windows:
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,6 +30,7 @@ jobs:
 
       - name: Annotate test failures
         if: always()
+        continue-on-error: true
         run: python .github/annotate_junit.py junit.xml
 
       - name: Upload test report
