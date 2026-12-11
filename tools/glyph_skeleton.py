@@ -144,6 +144,20 @@ def trace_strokes(skel: np.ndarray):
     return strokes
 
 
+def rdp_safe(poly, eps: float):
+    """RDP, устойчивый к замкнутым полилиниям (петли «о», «с» и т.п.)."""
+    if len(poly) < 3:
+        return poly
+    if math.dist(poly[0], poly[-1]) < 1e-9:
+        # замкнутая петля: формула отрезка вырождается — размыкаем на дальней точке
+        i = max(range(1, len(poly) - 1),
+                key=lambda k: math.dist(poly[k], poly[0]))
+        left = rdp(poly[:i + 1], eps)
+        right = rdp(poly[i:], eps)
+        return left[:-1] + right
+    return rdp(poly, eps)
+
+
 def smooth_polyline(poly, passes: int = 3):
     """Moving-average smoothing that keeps the endpoints."""
     pts = [list(p) for p in poly]
@@ -205,16 +219,23 @@ def build(font_path: str) -> dict:
         if not strokes_px:
             continue
         strokes_px.sort(key=len, reverse=True)
-        main_px = strokes_px[0]
-        kept_px = [main_px]
-        for s in strokes_px[1:]:
-            if len(s) >= 8:
-                kept_px.append(s)
+        main_len = len(strokes_px[0])
+        thr = max(20, int(main_len * 0.12)) if main_len >= 20 else 2
+        longs = [s for s in strokes_px if len(s) >= thr]
+        kept_px = list(longs)
+        dots = []
+        for s in strokes_px:
+            if len(s) >= thr:
                 continue
-            far = min(abs(p[0] - q[0]) + abs(p[1] - q[1])
-                      for p in s for q in main_px)
+            if longs:
+                far = min(min(abs(p[0] - q[0]) + abs(p[1] - q[1])
+                              for p in s for q in lng) for lng in longs)
+            else:
+                far = 999
             if far > 12:
-                kept_px.append(s)   # диакритика / точка
+                dots.append(s)   # диакритика / точка
+        dots.sort(key=len, reverse=True)
+        kept_px += dots[:4]
 
         strokes_variants = []
         for rdp_eps, sm1, sm2 in ((0.045, 10, 3), (0.030, 6, 2)):
@@ -224,11 +245,10 @@ def build(font_path: str) -> dict:
                 if len(poly) < 2:
                     continue
                 poly = smooth_polyline(poly, passes=sm1)
-                poly = rdp(poly, rdp_eps)
+                poly = rdp_safe(poly, rdp_eps)
                 if len(poly) < 2:
                     continue
-                poly = smooth_polyline(poly, passes=sm2)
-                is_dot = len(st) < 10
+                is_dot = len(st) < thr
                 strokes.append((
                     "dot" if is_dot else "main",
                     1.35 if is_dot else 1.0,
