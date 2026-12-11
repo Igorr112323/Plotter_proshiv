@@ -167,8 +167,8 @@ def main():
             for st in strokes_px:
                 poly = [((x - x_min) * scale,
                          (y - y_base) * scale - below) for x, y in st]
-                poly = smooth(poly, passes=6, window=9)
-                poly = rdp_safe(poly, 0.032)
+                poly = smooth(poly, passes=8, window=11)
+                poly = rdp_safe(poly, 0.045)
                 if len(poly) >= 2:
                     norm.append(poly)
             if not norm:
@@ -192,35 +192,6 @@ def main():
                     "w": 1.35 if is_dot else 1.0,
                     "p": [[round(x, 4), round(y, 4)] for x, y in pts_r],
                 })
-
-            # гарантия точек: у ё/й метки обязательны (в записях иногда слипаются)
-            need = DOTS_NEED.get(ch, 0) - sum(1 for f in forms if f["k"] == "dot")
-            if need > 0:
-                import random as _rnd
-                rg = _rnd.Random(f"{ch}-{s}-{name}")
-                body_top = max((p[1] for f in forms if f["k"] == "main"
-                                for p in f["p"]), default=0.9)
-                body_w = max((p[0] for f in forms for p in f["p"]), default=0.8)
-                for k in range(need):
-                    if ch.lower() == "й":
-                        # бреве: маленькая дуга над буквой
-                        cx, cy = body_w * 0.5 + rg.uniform(-0.06, 0.06), \
-                                 body_top + 0.24
-                        arc = [[round(cx - 0.16 + 0.064 * i, 4),
-                                round(cy + 0.02 + 0.07 * (1 - (2 * i / 5 - 1) ** 2), 4)]
-                               for i in range(6)]
-                        forms.append({"k": "main", "w": 0.9, "p": arc})
-                        need -= 1
-                if need > 0:
-                    xs_pos = [body_w * 0.28, body_w * 0.70]
-                    for k in range(need):
-                        cx = xs_pos[k % 2] + rg.uniform(-0.05, 0.05)
-                        cy = body_top + 0.30 + rg.uniform(0.0, 0.10)
-                        forms.append({
-                            "k": "dot", "w": 1.35,
-                            "p": [[round(cx, 4), round(cy, 4)],
-                                  [round(cx + 0.03, 4), round(cy + 0.02, 4)]],
-                        })
 
             all_pts = [p for st in forms for p in st["p"]]
             x0 = min(x for x, _ in all_pts)
@@ -253,6 +224,58 @@ def main():
             last_stroke = forms[-1]["p"]
             in_dir = unit_tangent(first_stroke[0], first_stroke[min(3, len(first_stroke) - 1)])
             out_dir = unit_tangent(last_stroke[max(0, len(last_stroke) - 4)], last_stroke[-1])
+
+            # метки (точки ё/й, флажок т) — уже после точек пера,
+            # чтобы якоря и касательные остались у тела буквы
+            import random as _rnd
+            rg = _rnd.Random(f"{ch}-{s}-{name}")
+            body_top = max((p[1] for f in forms if f["k"] == "main"
+                            for p in f["p"]), default=0.9)
+            body_w = max((p[0] for f in forms for p in f["p"]), default=0.8)
+
+            need = DOTS_NEED.get(ch, 0) - sum(1 for f in forms if f["k"] == "dot")
+            for k in range(need):
+                if ch.lower() == "й":
+                    # бреве: маленькая дуга над буквой
+                    cx, cy = body_w * 0.5 + rg.uniform(-0.06, 0.06), \
+                             body_top + 0.24
+                    arc = [[round(cx - 0.16 + 0.064 * i, 4),
+                            round(cy + 0.02 + 0.07 * (1 - (2 * i / 5 - 1) ** 2), 4)]
+                           for i in range(6)]
+                    forms.append({"k": "main", "w": 0.9, "p": arc})
+                    need -= 1
+            if need > 0:
+                xs_pos = [body_w * 0.28, body_w * 0.70]
+                for k in range(need):
+                    cx = xs_pos[k % 2] + rg.uniform(-0.05, 0.05)
+                    cy = body_top + 0.30 + rg.uniform(0.0, 0.10)
+                    forms.append({
+                        "k": "dot", "w": 1.35,
+                        "p": [[round(cx, 4), round(cy, 4)],
+                              [round(cx + 0.03, 4), round(cy + 0.02, 4)]],
+                    })
+
+            # различимость: м-образная «т» получает флажок сверху (как в
+            # школьной прописи) — иначе в цепочке «ттт» читается как «ммм»
+            if ch.lower() == "т":
+                def has_bar(frm):
+                    for f in frm:
+                        ys = [p[1] for p in f["p"]]
+                        xs = [p[0] for p in f["p"]]
+                        if (max(xs) - min(xs)) > 0.45 * body_w and \
+                           (max(ys) - min(ys)) < 0.45 and min(ys) > 0.30:
+                            return True
+                    return False
+
+                if not has_bar(forms):
+                    fy = body_top + 0.02 + rg.uniform(0.0, 0.03)
+                    flag = []
+                    for i in range(9):
+                        t = i / 8
+                        fx = 0.14 * body_w + 0.70 * body_w * t
+                        fy2 = fy + 0.018 * math.sin(t * math.pi * 2.0)
+                        flag.append([round(fx, 4), round(fy2, 4)])
+                    forms.append({"k": "main", "w": 0.85, "p": flag})
 
             chars.setdefault(ch, []).append({
                 "adv": round(adv_eff, 4),
