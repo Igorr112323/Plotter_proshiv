@@ -76,6 +76,9 @@ CHARS = list(dict.fromkeys(CHARS))  # unique, keep order
 JOINABLE = set(chr(c) for c in range(0x0430, 0x0450)) | {chr(0x0451)}
 JOINABLE |= set(chr(c) for c in range(ord("a"), ord("z") + 1))
 
+ERODE = 0.0  # толщина «съедания» контура (xh units), 0 — выключено
+WIDTH_FACTORS = (0.965, 1.0, 1.04)  # базовые варианты ширины буквы
+
 
 def rdp(points, eps: float):
     """Ramer–Douglas–Peucker simplification of a polyline."""
@@ -94,6 +97,35 @@ def rdp(points, eps: float):
     if dmax > eps:
         return rdp(points[:idx + 1], eps)[:-1] + rdp(points[idx:], eps)
     return [points[0], points[-1]]
+
+
+def signed_area(points) -> float:
+    a = 0.0
+    n = len(points)
+    for i in range(n):
+        x0, y0 = points[i]
+        x1, y1 = points[(i + 1) % n]
+        a += x0 * y1 - x1 * y0
+    return a / 2.0
+
+
+def erode_contour(contour, delta: float, outer_sign: float):
+    """Shrink the ink: move boundary into the solid material by delta."""
+    n = len(contour)
+    area = signed_area(contour)
+    is_ccw = area > 0
+    is_outer = (1.0 if area > 0 else -1.0) == outer_sign
+    flip = 1.0 if (is_outer == is_ccw) else -1.0
+    out = []
+    for i in range(n):
+        x0, y0 = contour[i - 1]
+        x1, y1 = contour[(i + 1) % n]
+        tx, ty = x1 - x0, y1 - y0
+        L = (tx * tx + ty * ty) ** 0.5 or 1.0
+        nx, ny = -ty / L, tx / L       # left normal
+        x, y = contour[i]
+        out.append((x + nx * delta * flip, y + ny * delta * flip))
+    return out
 
 
 def anchor(points, adv: float, side: str):
@@ -157,17 +189,30 @@ def build(font_path: str, weights: list[float]) -> dict:
                 contours.append(simp)
                 pts_all.extend(simp)
 
+            # тонкая «шариковая» линия: слегка «съедаем» контур (delta=0 — выкл)
+            if contours and ERODE > 0:
+                outer_sign = 1.0 if signed_area(max(contours, key=lambda c: abs(signed_area(c)))) > 0 else -1.0
+                contours = [
+                    [(round(x, 4), round(y, 4)) for x, y in erode_contour(c, ERODE, outer_sign)]
+                    for c in contours
+                ]
+
             entry = anchor(pts_all, adv, "in")
             exit_ = anchor(pts_all, adv, "out")
             join = ch in JOINABLE
-            glyphs_out.setdefault(ch, []).append({
-                "adv": round(adv, 4),
-                "entry": [round(entry[0], 4), round(entry[1], 4)] if entry else None,
-                "exit": [round(exit_[0], 4), round(exit_[1], 4)] if exit_ else None,
-                "join_in": join,
-                "join_out": join,
-                "outlines": contours,
-            })
+            for wf in WIDTH_FACTORS:
+                scaled = [
+                    [(round(x * wf, 4), round(y, 4)) for x, y in cont]
+                    for cont in contours
+                ]
+                glyphs_out.setdefault(ch, []).append({
+                    "adv": round(adv * wf, 4),
+                    "entry": [round(entry[0] * wf, 4), round(entry[1], 4)] if entry else None,
+                    "exit": [round(exit_[0] * wf, 4), round(exit_[1], 4)] if exit_ else None,
+                    "join_in": join,
+                    "join_out": join,
+                    "outlines": scaled,
+                })
 
     # keep only chars that have real ink (or space)
     glyphs_out = {ch: forms for ch, forms in glyphs_out.items()
@@ -176,9 +221,10 @@ def build(font_path: str, weights: list[float]) -> dict:
 
 
 if __name__ == "__main__":
-    font_path = sys.argv[1] if len(sys.argv) > 1 else "/tmp/fonts/ttf/Caveat.ttf"
-    out_path = sys.argv[2] if len(sys.argv) > 2 else "handwriter/assets/glyphs/font_caveat.json"
-    weights = [420.0, 500.0, 580.0]
+    font_path = sys.argv[1] if len(sys.argv) > 1 else "/tmp/fonts/ttf/BadScript.ttf"
+    out_path = sys.argv[2] if len(sys.argv) > 2 else "handwriter/assets/glyphs/font_badscript.json"
+    ERODE = float(sys.argv[3]) if len(sys.argv) > 3 else 0.0
+    weights = [400.0] if "BadScript" in font_path else [400.0, 455.0, 515.0]
     data = build(font_path, weights)
     n_chars = len(data["glyphs"])
     n_forms = sum(len(v) for v in data["glyphs"].values())

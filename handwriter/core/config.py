@@ -18,11 +18,11 @@ class HandwritingSettings:
     """All knobs of the handwriting engine and the page layout."""
 
     # почерк
-    slant_deg: float = 16.0          # наклон письма, градусы
-    x_height_mm: float = 4.2         # размер письма (высота строчной)
-    line_height_mm: float = 10.0     # плотность строки (шаг строк)
+    slant_deg: float = 15.0          # наклон письма, градусы
+    x_height_mm: float = 5.0         # размер письма (высота строчной)
+    line_height_mm: float = 12.0     # плотность строки (шаг строк)
     line_uneven_mm: float = 0.8      # неровность строки
-    variability: float = 0.38        # вариативность букв 0 (аккуратно) .. 1 (бегло)
+    variability: float = 0.42        # вариативность букв 0 (аккуратно) .. 1 (бегло)
     ink: str = "blue"                # цвет чернил
 
     # страница

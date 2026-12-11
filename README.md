@@ -68,7 +68,7 @@ pytest tests/                  # тесты
 
 В основе — **профессиональные рукописные формы** (как у мировых сервисов
 рукописных писем): контуры букв извлекаются из шрифта-образца
-(`tools/font2glyphs.py`, шрифт Caveat, лицензия OFL), хранятся в
+(`tools/font2glyphs.py`, шрифт BadScript, лицензия OFL), хранятся в
 `handwriter/assets/glyphs/*.json` и расширяются без пересборки.
 
 Поверх базы работает **слой «очеловечивания»** — он применяется к каждому
@@ -86,7 +86,7 @@ pytest tests/                  # тесты
 
 ```json
 {
-  "style": "font-caveat-v1",
+  "style": "font-badscript-v1",
   "units": "x-height",
   "glyphs": {
     "а": [

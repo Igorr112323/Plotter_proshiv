@@ -148,10 +148,18 @@ class MainWindow(QMainWindow):
     def _current_doc(self) -> DocText:
         return DocText.from_plain(self.editor.toPlainText())
 
+    def _preview_dpi(self) -> float:
+        """Рендерим превью в 2× разрешения экрана — штрихи остаются чёткими."""
+        w_px = self.preview.width()
+        if w_px < 200:
+            return 150.0
+        dpi = (w_px * 2.0) / self.settings.page_w_mm * 25.4
+        return max(130.0, min(300.0, dpi))
+
     def _do_render(self) -> None:
         doc = self._current_doc()
         if doc.is_empty:
-            self.preview.render_async([], self.settings, dpi=110)
+            self.preview.render_async([], self.settings, dpi=self._preview_dpi())
             self.status_label.setText(
                 "Введите текст — он появится на листе справа")
             self.page_label.setText("")
@@ -160,8 +168,8 @@ class MainWindow(QMainWindow):
             lib = get_library()
             layout = LayoutEngine(lib, self.settings).layout(doc)
             writer = Writer(lib, self.settings, self.seed)
-            pages = writer.render_pages(layout, sample_step_mm=0.30)
-            self.preview.render_async(pages, self.settings, dpi=110)
+            pages = writer.render_pages(layout, sample_step_mm=0.22)
+            self.preview.render_async(pages, self.settings, dpi=self._preview_dpi())
             total = len(layout.pages)
             self.page_label.setText(f"Лист 1 из {total}")
             self.status_label.setText(

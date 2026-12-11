@@ -82,7 +82,7 @@ class GlyphLibrary:
     def has(self, ch: str) -> bool:
         return ch in self.forms
 
-    ADV_SCALE = 1.02   # global letterspacing of the style
+    ADV_SCALE = 1.09   # global letterspacing of the style
 
     def adv_of(self, ch: str) -> float:
         """Average advance used for text measurement."""
