@@ -18,11 +18,11 @@ class HandwritingSettings:
     """All knobs of the handwriting engine and the page layout."""
 
     # почерк
-    slant_deg: float = 12.0          # наклон письма, градусы
-    x_height_mm: float = 4.0         # размер письма (высота строчной)
+    slant_deg: float = 16.0          # наклон письма, градусы
+    x_height_mm: float = 4.2         # размер письма (высота строчной)
     line_height_mm: float = 10.0     # плотность строки (шаг строк)
-    line_uneven_mm: float = 0.9      # неровность строки
-    variability: float = 0.5         # вариативность букв 0 (аккуратно) .. 1 (бегло)
+    line_uneven_mm: float = 0.8      # неровность строки
+    variability: float = 0.38        # вариативность букв 0 (аккуратно) .. 1 (бегло)
     ink: str = "blue"                # цвет чернил
 
     # страница
@@ -47,7 +47,7 @@ class HandwritingSettings:
     def pen_width_mm(self) -> float:
         if self.stroke_width_mm > 0:
             return self.stroke_width_mm
-        return round(self.x_height_mm * 0.082, 3)
+        return round(self.x_height_mm * 0.098, 3)
 
     def content_width_mm(self) -> float:
         return self.page_w_mm - self.margin_left_mm - self.margin_right_mm

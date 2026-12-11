@@ -69,17 +69,17 @@ class Writer:
                             careful: bool):
         """Return (points_transform_fn, width_scale, advance)."""
         v = self.var
-        slant = math.radians(self.s.slant_deg + rng.signed(0.8 + 1.6 * v))
-        rot = math.radians(rng.signed(0.5 + 1.0 * v))
-        sx = 1.0 + rng.signed(0.022 + 0.05 * v) - (0.03 if careful else 0.0)
-        sy = 1.0 + rng.signed(0.026 + 0.055 * v)
-        dy = rng.gauss(0.0, 0.06 + 0.11 * v) * self.xh * 0.28  # baseline breathing
-        width_scale = 1.0 + rng.gauss(0.0, 0.07 + 0.10 * v) + (0.08 if careful else 0.0)
+        slant = math.radians(self.s.slant_deg + rng.signed(0.6 + 1.1 * v))
+        rot = math.radians(rng.signed(0.3 + 0.6 * v))
+        sx = 1.0 + rng.signed(0.018 + 0.04 * v) - (0.03 if careful else 0.0)
+        sy = 1.0 + rng.signed(0.022 + 0.045 * v)
+        dy = rng.gauss(0.0, 0.045 + 0.08 * v) * self.xh * 0.28  # baseline breathing
+        width_scale = 1.0 + rng.gauss(0.0, 0.05 + 0.08 * v) + (0.08 if careful else 0.0)
 
-        # contour noise in glyph units
-        wob_amp = (0.006 + 0.011 * v) * (1.8 if careful else 1.0)
-        n1 = Noise1D(rng.derive(3), wavelength=0.34, amplitude=wob_amp, octaves=2)
-        n2 = Noise1D(rng.derive(4), wavelength=0.34, amplitude=wob_amp, octaves=2)
+        # contour noise in glyph units — длинная волна, без «дрожи»
+        wob_amp = (0.0035 + 0.006 * v) * (1.6 if careful else 1.0)
+        n1 = Noise1D(rng.derive(3), wavelength=0.55, amplitude=wob_amp, octaves=1)
+        n2 = Noise1D(rng.derive(4), wavelength=0.55, amplitude=wob_amp, octaves=1)
 
         cos_r, sin_r = math.cos(rot), math.sin(rot)
 
@@ -118,8 +118,8 @@ class Writer:
         if len(pts) < 2:
             return None
         n = len(pts)
-        pn = Noise1D(rng.derive(7), wavelength=max(2, n * 0.22), amplitude=1.0, octaves=2)
-        rn = Noise1D(rng.derive(8), wavelength=max(2, n * 0.12), amplitude=rough_amp, octaves=1)
+        pn = Noise1D(rng.derive(7), wavelength=max(2, n * 0.45), amplitude=0.7, octaves=1)
+        rn = Noise1D(rng.derive(8), wavelength=max(2, n * 0.22), amplitude=rough_amp, octaves=1)
 
         def hw(t: float, p: Point) -> float:
             # pressure profile: gentle swell in the middle, tapered ends
@@ -154,7 +154,7 @@ class Writer:
         pts = hermite(exit_p, m0, entry_p, m1, samples=18)
         # tiny lateral wobble on the connector
         n = Noise1D(rng.derive(9), wavelength=dist * 0.6,
-                    amplitude=0.05 * self.xh * (0.6 + self.var), octaves=1)
+                    amplitude=0.028 * self.xh * (0.6 + self.var), octaves=1)
         out = []
         for i, (x, y) in enumerate(pts):
             t = i / (len(pts) - 1)
@@ -215,13 +215,13 @@ class Writer:
                 prev_adv = adv
 
                 # entry/exit anchors in page space
-                entry_p = transform(form.entry)
-                exit_p = transform(form.exit)
+                entry_p = transform(form.entry) if form.entry else None
+                exit_p = transform(form.exit) if form.exit else None
                 exit_dir = (1.0, -(0.20 + rng.signed(0.16)))   # page Y: up = minus
                 entry_dir = (1.0, -(0.18 + rng.signed(0.16)))
 
                 # connector from the previous letter
-                if prev_exit is not None and prev_form is not None:
+                if prev_exit is not None and prev_form is not None and entry_p is not None:
                     can_join = (prev_form.join_out and form.join_in
                                 and not first_in_word)
                     # capitals usually do not connect forward
@@ -246,9 +246,37 @@ class Writer:
                             if poly:
                                 out.append(InkPolygon(poly, shade=0.92))
 
-                # draw the glyph strokes
-                # arc bow for long words
+                # draw the glyph: outline forms (font base) or stroke forms
                 word_len = max(1e-6, word.width)
+                if form.outlines:
+                    for oi, cont in enumerate(form.outlines):
+                        npts = len(cont)
+                        if npts < 3:
+                            continue
+                        pts_mm = []
+                        for pi, p in enumerate(cont):
+                            t = pi / max(1, npts)
+                            px, py = transform(p, t)
+                            if arc:
+                                bow = math.sin(math.pi * (px - word.x) / word_len) * arc
+                                py += bow
+                                px += (t - 0.5) * arc * 0.12
+                            pts_mm.append((px, py))
+                        # subtle pen/paper edge texture (very low amplitude)
+                        orng = crng.derive(300 + oi)
+                        nedge = Noise1D(orng.derive(1),
+                                        wavelength=max(2.0, npts * 0.16),
+                                        amplitude=self.pen_w * 0.035, octaves=1)
+                        cx = sum(x for x, _ in pts_mm) / npts
+                        cy = sum(y for _, y in pts_mm) / npts
+                        cont_pts = []
+                        for pi, (x, y) in enumerate(pts_mm):
+                            dx, dy = x - cx, y - cy
+                            d = math.hypot(dx, dy) or 1.0
+                            r = nedge(pi * 0.9)
+                            cont_pts.append((x + dx / d * r, y + dy / d * r))
+                        out.append(InkPolygon(cont_pts, shade=1.0))
+
                 for si, st in enumerate(form.strokes):
                     srng = crng.derive(200 + si)
                     # smooth the knots into a dense curve first, then transform

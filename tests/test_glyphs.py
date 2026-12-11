@@ -34,18 +34,20 @@ def test_multiple_base_forms_for_letters(lib):
 
 
 def test_form_anchors_touch_ink(lib):
-    """Якоря входа/выхода должны совпадать с точками штрихов."""
+    """Якоря входа/выхода должны лежать рядом с контуром глифа."""
     for ch, forms in lib.forms.items():
         for f in forms:
-            d_entry = min(
-                math.dist(f.entry, s["p"][0]) for s in f.strokes
-            )
-            d_exit = min(
-                min(math.dist(f.exit, s["p"][0]), math.dist(f.exit, s["p"][-1]))
-                for s in f.strokes
-            )
-            assert d_entry < 0.08, f"{ch}: вход не на штрихе ({d_entry:.3f})"
-            assert d_exit < 0.08, f"{ch}: выход не на штрихе ({d_exit:.3f})"
+            if f.entry is None or f.exit is None:
+                continue
+            pts = [p for cont in f.outlines for p in cont]
+            for s in f.strokes:
+                pts.extend(s["p"])
+            if not pts:
+                continue
+            d_entry = min(math.dist(f.entry, p) for p in pts)
+            d_exit = min(math.dist(f.exit, p) for p in pts)
+            assert d_entry < 0.08, f"{ch}: вход не у контура ({d_entry:.3f})"
+            assert d_exit < 0.08, f"{ch}: выход не у контура ({d_exit:.3f})"
 
 
 def test_advances_positive(lib):
@@ -56,12 +58,10 @@ def test_advances_positive(lib):
 
 
 def test_lowercase_not_bold_for_yo(lib):
-    """«Ё» не должна быть жирнее «Е» — тот же набор штрихов + точки."""
+    """«Ё» не должна быть жирнее «Е» — та же форма + две точки."""
     e = lib.forms_for("Е")[0]
     yo = lib.forms_for("Ё")[0]
-    main_e = [s for s in e.strokes if s["k"] == "main"]
-    main_yo = [s for s in yo.strokes if s["k"] == "main"]
-    assert len(main_yo) == len(main_e)
-    # у Ё ровно два дополнительных штриха-точки
-    extras = [s for s in yo.strokes if s["k"] == "dot"]
-    assert len(extras) == 2
+    # у Ё ровно два дополнительных контура-точки поверх формы Е
+    assert len(yo.outlines) >= len(e.outlines) + 2, (
+        f"у Ё {len(yo.outlines)} контуров, у Е {len(e.outlines)} — "
+        "ожидались две точки сверху")

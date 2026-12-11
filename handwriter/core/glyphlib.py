@@ -1,4 +1,9 @@
-"""Runtime loader of the glyph library (handwriter/assets/glyphs/*.json)."""
+"""Runtime loader of the glyph library (handwriter/assets/glyphs/*.json).
+
+Two form schemas are supported:
+  - stroke forms: {"adv","entry","exit","strokes":[{"k","w","p"}]}
+  - outline forms (from a handwriting font): {"adv","entry","exit","outlines":[[pts]]}
+"""
 
 from __future__ import annotations
 
@@ -11,14 +16,17 @@ ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 
 
 class GlyphForm:
-    __slots__ = ("adv", "entry", "exit", "strokes", "join_in", "join_out", "char", "form_idx")
+    __slots__ = ("adv", "entry", "exit", "strokes", "outlines",
+                 "join_in", "join_out", "char", "form_idx")
 
     def __init__(self, char: str, form_idx: int, data: dict) -> None:
         self.char = char
         self.form_idx = form_idx
         self.adv = float(data["adv"])
-        self.entry = tuple(data["entry"])
-        self.exit = tuple(data["exit"])
+        entry = data.get("entry")
+        exit_ = data.get("exit")
+        self.entry = tuple(entry) if entry else None
+        self.exit = tuple(exit_) if exit_ else None
         self.join_in = bool(data.get("join_in", True))
         self.join_out = bool(data.get("join_out", True))
         self.strokes = [
@@ -27,7 +35,11 @@ class GlyphForm:
                 "w": float(s.get("w", 1.0)),
                 "p": [tuple(p) for p in s["p"]],
             }
-            for s in data["strokes"]
+            for s in data.get("strokes", [])
+        ]
+        self.outlines = [
+            [tuple(p) for p in cont]
+            for cont in data.get("outlines", [])
         ]
 
 
@@ -52,8 +64,16 @@ class GlyphLibrary:
             for ch, forms in data.get("glyphs", {}).items():
                 if isinstance(forms, dict) and forms.get("space"):
                     continue
-                bucket = self.forms.setdefault(ch, [])
-                for i, form in enumerate(forms):
+                for form in forms:
+                    if form.get("space"):
+                        try:
+                            self.space_adv = float(form["adv"])
+                        except Exception:
+                            pass
+                        continue
+                    if not (form.get("strokes") or form.get("outlines")):
+                        continue
+                    bucket = self.forms.setdefault(ch, [])
                     bucket.append(GlyphForm(ch, len(bucket), form))
 
     def forms_for(self, ch: str) -> Optional[List[GlyphForm]]:
@@ -62,7 +82,7 @@ class GlyphLibrary:
     def has(self, ch: str) -> bool:
         return ch in self.forms
 
-    ADV_SCALE = 1.14   # global letterspacing of the style
+    ADV_SCALE = 1.02   # global letterspacing of the style
 
     def adv_of(self, ch: str) -> float:
         """Average advance used for text measurement."""
