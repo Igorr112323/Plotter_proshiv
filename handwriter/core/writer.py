@@ -190,12 +190,16 @@ class Writer:
         dist = math.hypot(dx, dy)
         if dist < 1e-6:
             return []
-        k = dist * (0.34 + 0.20 * rng.uniform(0, 1))
-        sag = rng.signed(0.10 + 0.20 * self.var) * self.xh
+        k = dist * (0.38 + 0.17 * rng.uniform(0, 1))
+        sag = rng.signed(0.035 + 0.05 * self.var) * self.xh
         if first_in_word:
-            sag *= 1.25
-        m0 = (exit_dir[0] * k, exit_dir[1] * k + sag)
-        m1 = (entry_dir[0] * k * 0.9, entry_dir[1] * k * 0.9 + sag)
+            sag *= 1.4
+        # связи живут у базовой линии: вертикальные составляющие касательных
+        # ограничены, иначе уходящие вверх хвосты букв тянут дугу через соседей
+        def clamp_v(dir_y):
+            return max(-0.45, min(0.85, dir_y))
+        m0 = (exit_dir[0] * k, clamp_v(exit_dir[1]) * k + sag)
+        m1 = (entry_dir[0] * k * 0.9, clamp_v(entry_dir[1]) * k * 0.9 + sag)
         pts = hermite(exit_p, m0, entry_p, m1, samples=18)
         # tiny lateral wobble on the connector
         n = Noise1D(rng.derive(9), wavelength=dist * 0.6,

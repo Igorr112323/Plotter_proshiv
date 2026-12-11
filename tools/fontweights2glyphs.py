@@ -74,44 +74,86 @@ def unit_tangent(a, b):
 
 
 def _finish_form(ch, strokes, body, idx):
-    """Точки пера, касательные, метки и флажок «т» — для готовых штрихов."""
+    """Точки пера, касательные, метки и флажок «т» — для готовых штрихов.
+
+    Якоря входа/выхода — в «ножках» букв (у базовой линии): курсив
+    заканчивает штрихи уходящими вверх хвостами, и связи с верхних
+    точек резали соседние буквы горизонталями.
+    """
     all_pts = [p for f in strokes for p in f["p"]]
     x0 = min(p[0] for p in all_pts)
     x1 = max(p[0] for p in all_pts)
-    entry = body[0]["p"][0]
-    exit_ = body[-1]["p"][-1]
 
-    def near_baseline(pt):
-        return -0.2 <= pt[1] <= 0.55
+    # стрижка соединительных хвостов шрифта: в его раскладке они ложатся
+    # на следующую букву, а в нашей — режут её. Буква оставляет только
+    # короткий выпуск за ядро, связь рисует писатель у базовой линии.
+    def cut(p_list, lo, hi):
+        runs, cur = [], []
+        for p in p_list:
+            if lo <= p[0] <= hi:
+                cur.append(p)
+            elif cur:
+                runs.append(cur)
+                cur = []
+        if cur:
+            runs.append(cur)
+        return [r for r in runs if len(r) >= 3] or [p_list[:1] * 3]
 
-    if not near_baseline(entry):
-        cand = [p for p in all_pts if near_baseline(p) and
-                p[0] <= (x1 - x0) * 0.45] or all_pts
-        entry = min(cand, key=lambda q: (q[0], abs(q[1] - 0.20)))
-    if not near_baseline(exit_):
-        cand = [p for p in all_pts if near_baseline(p) and
-                p[0] >= (x1 - x0) * 0.45] or all_pts
-        exit_ = min(cand, key=lambda q: (-q[0], abs(q[1] - 0.20)))
+    core0 = [p for f in body for p in f["p"] if p[1] <= 1.05] or \
+            [p for f in body for p in f["p"]]
+    cx_lo = min(p[0] for p in core0)
+    cx_hi = max(p[0] for p in core0)
+    trimmed = []
+    for st in strokes:
+        for run in cut(st["p"], cx_lo - 0.26, cx_hi + 0.32):
+            trimmed.append({"k": st["k"], "w": st["w"], "p": run})
+    strokes = trimmed
+    body = [f for f in strokes if f["k"] == "main"] or strokes
+    all_pts = [p for f in strokes for p in f["p"]]
+    x0 = min(p[0] for p in all_pts)
+    x1 = max(p[0] for p in all_pts)
+    # зона «ножек»: кончики нисходящих хвостов (р, у) и уходящие вверх
+    # выносные штрихи не должны ловиться якорями
+    feet = [p for p in all_pts if 0.0 <= p[1] <= 0.30]
+    if not feet:
+        feet = [p for p in all_pts if -0.28 <= p[1] <= 0.45] or all_pts
+    entry = min(feet, key=lambda q: (q[0], abs(q[1] - 0.12)))
+    exit_ = max(feet, key=lambda q: (q[0], abs(q[1] - 0.12)))
 
-    first, last = body[0]["p"], body[-1]["p"]
-    in_dir = unit_tangent(first[0], first[min(3, len(first) - 1)])
-    out_dir = unit_tangent(last[max(0, len(last) - 4)], last[-1])
+    def anchor_tangent(pt):
+        best, best_d = [1.0, 0.0], 1e9
+        for st in body:
+            P = st["p"]
+            for a, b in zip(P, P[1:]):
+                mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+                d = (mx - pt[0]) ** 2 + (my - pt[1]) ** 2
+                if d < best_d:
+                    best_d, best = d, unit_tangent(a, b)
+        return best
+
+    in_dir = anchor_tangent(entry)
+    out_dir = anchor_tangent(exit_)
 
     rg = random.Random(f"{ch}-{idx}")
-    body_top = max((p[1] for f in body for p in f["p"]), default=0.9)
-    body_w = max((p[0] for f in strokes for p in f["p"]), default=0.8)
+    # ядро буквы (без уходящих вверх хвостов): флажок «т» и точки ё/й
+    # считаются по нему — иначе флаги становились длинными как линейка
+    core_pts = [p for f in body for p in f["p"] if p[1] <= 1.05] or \
+               [p for f in body for p in f["p"]]
+    body_top = max(p[1] for p in core_pts)
+    body_w = max(p[0] for p in core_pts) - min(p[0] for p in core_pts) or 0.8
+    core_x0 = min(p[0] for p in core_pts)
 
     need = DOTS_NEED.get(ch, 0) - sum(1 for f in strokes if f["k"] == "dot")
     for _ in range(need):
         if ch.lower() == "й":
-            cx, cy = body_w * 0.5 + rg.uniform(-0.06, 0.06), body_top + 0.24
+            cx, cy = core_x0 + body_w * 0.5 + rg.uniform(-0.06, 0.06), body_top + 0.24
             arc = [[round(cx - 0.16 + 0.064 * i, 4),
                     round(cy + 0.02 + 0.07 * (1 - (2 * i / 5 - 1) ** 2), 4)]
                    for i in range(6)]
             strokes.append({"k": "main", "w": 0.9, "p": arc})
             need -= 1
     if need > 0:
-        xs_pos = [body_w * 0.28, body_w * 0.70]
+        xs_pos = [core_x0 + body_w * 0.28, core_x0 + body_w * 0.70]
         for k in range(need):
             cx = xs_pos[k % 2] + rg.uniform(-0.05, 0.05)
             cy = body_top + 0.30 + rg.uniform(0.0, 0.10)
@@ -132,13 +174,13 @@ def _finish_form(ch, strokes, body, idx):
             return False
 
         if not has_bar(strokes):
-            fy = body_top + 0.02 + rg.uniform(0.0, 0.03)
+            fy = body_top + 0.03 + rg.uniform(0.0, 0.03)
             flag = []
-            for i in range(9):
-                t = i / 8
-                fx = 0.14 * body_w + 0.70 * body_w * t
+            for i in range(11):
+                t = i / 10
+                fx = core_x0 + body_w * (0.12 + 0.76 * t)
                 flag.append([round(fx, 4),
-                             round(fy + 0.018 * math.sin(t * math.pi * 2.0), 4)])
+                             round(fy + 0.03 * math.sin(t * math.pi * 2.4), 4)])
             strokes.append({"k": "main", "w": 0.85, "p": flag})
 
     adv_eff = max(0.35, (x1 - x0) + 0.24)
