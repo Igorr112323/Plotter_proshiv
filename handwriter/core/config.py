@@ -21,7 +21,7 @@ class HandwritingSettings:
     slant_deg: float = 9.0          # наклон письма, градусы
     x_height_mm: float = 5.0         # размер письма (высота строчной)
     line_height_mm: float = 12.0     # плотность строки (шаг строк)
-    line_uneven_mm: float = 0.8      # неровность строки
+    line_uneven_mm: float = 1.5      # неровность строки
     variability: float = 0.45        # вариативность букв 0 (аккуратно) .. 1 (бегло)
     ink: str = "blue"                # цвет чернил
 

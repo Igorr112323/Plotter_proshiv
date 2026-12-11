@@ -34,7 +34,7 @@ OUT = os.path.join(ROOT, "handwriter", "assets", "glyphs", "pen_real.json")
 N_PTS = 28
 
 # источники скелетных путей — разные «почерки» одного человека
-SOURCES = ["BadScript.ttf", "Caveat.ttf"]
+SOURCES = ["BadScript.ttf"]  # ОДИН аккуратный источник — без смешения стилей
 WEIGHTS = (400, 620)  # для вариативных шрифтов
 
 DOTS_NEED = {"ё": 2, "Ё": 2, "й": 1, "Й": 1}
@@ -280,26 +280,38 @@ def main():
         if out_forms:
             chars[ch] = out_forms
 
-    # процедурные варианты скелетных путей: у каждой базовой формы —
-    # «братья» с другим изгибом/шириной гребней/длиной входов (5-7+ на букву)
+    # структурные варианты скелетных путей (8 на строчную, 4 на заглавную):
+    # ширина гребней, наклон скелета, высота — буква остаётся собой.
+    # Никаких завитушек: деформации слабые и плавные.
     for ch, fl in list(chars.items()):
+        max_v = 6 if ch.islower() else 2
         extra = []
-        for i, form in enumerate(fl[:8]):
-            for v in (1, 2, 3):
-                rg = random.Random(f"var-{ch}-{i}-{v}")
+        for i, form in enumerate(fl[:4]):
+            for v in range(1, max_v + 1):
+                rg = random.Random(f"struct-{ch}-{i}-{v}")
+                kind = v % 3
+                if kind == 0:      # ширина гребней/овалов
+                    sx, sy = (1.10 if v % 2 else 0.90), 1.0
+                    rot, bend = 0.0, 0.0
+                elif kind == 1:    # наклон скелета ±3°
+                    sx, sy = 1.0, 1.0
+                    rot, bend = rg.uniform(-0.05, 0.05), 0.0
+                else:              # высота + лёгкий изгиб (без завитушек)
+                    sx, sy = 1.0, (1.05 if v % 2 else 0.95)
+                    rot, bend = 0.0, 0.012
                 phi = rg.uniform(0, 6.28)
-                amp_y = (0.025, 0.055, 0.0)[v - 1]
-                amp_x = (0.02, 0.0, 0.05)[v - 1]
-                sx = 1.0 + (0.10, -0.08, 0.02)[v - 1] * rg.uniform(0.6, 1.0)
+                cos_r, sin_r = math.cos(rot), math.sin(rot)
                 strokes = []
                 for st in form["strokes"]:
                     pts = []
                     for x, y in st["p"]:
-                        x2 = x * sx + amp_x * math.sin(2.0 * y + phi)
-                        y2 = y + amp_y * math.sin(1.8 * x + phi * 1.3)
-                        pts.append([round(x2, 4), round(y2, 4)])
+                        x2 = x * sx
+                        y2 = y * sy + bend * math.sin(1.1 * x + phi)
+                        xr, yr = x2 - 0.45, y2 - 0.1
+                        pts.append([round(0.45 + xr * cos_r - yr * sin_r, 4),
+                                    round(0.1 + xr * sin_r + yr * cos_r, 4)])
                     strokes.append({"k": st["k"], "w": st["w"], "p": pts})
-                extra.append(finish_form(ch, strokes, 100 + i * 3 + v))
+                extra.append(finish_form(ch, strokes, 100 + i * 10 + v))
         chars[ch] = fl + [f for f in extra if f]
 
     # недостающая пунктуация — из запасной библиотеки

@@ -95,6 +95,7 @@ class Writer:
         self.xh = settings.x_height_mm
         self.pen_w = settings.pen_width_mm()
         self.var = max(0.0, min(1.0, settings.variability))
+        self._cycle: dict = {}   # счётчик экземпляров каждой буквы (детерминированный цикл)
 
     # ------------------------------------------------------------------
     # glyph instance placement
@@ -103,30 +104,24 @@ class Writer:
         forms = self.lib.forms_for(ch)
         if not forms:
             return None
-        # context hint: prefer a form whose entry height suits the previous exit
-        avoid = prev_form if (prev_form and prev_ch == ch) else None
-        form = rng.pick_avoiding(forms, avoid=(avoid.form_idx if avoid else None))
-        # морфинг реальных вариантов: каждая буква уникальна
-        partners = [f for f in forms
-                    if f is not form
-                    and len(f.strokes) == len(form.strokes)
-                    and not f.outlines and not form.outlines
-                    and all(len(sf["p"]) == len(tf["p"])
-                            for sf, tf in zip(f.strokes, form.strokes))]
-        if partners:
-            return _morph_form(rng, form, rng.choice(partners))
+        # детерминированный цикл вариантов: серия «аааа» проходит по разным
+        # скелетным путям, а не выпадает случайно (иначе — «штампы»)
+        n = len(forms)
+        k = self._cycle.get(ch, 0)
+        self._cycle[ch] = k + 1
+        form = forms[(self.seed + k) % n]
         return form
 
     def _instance_transform(self, rng: Rng, form: GlyphForm, pen_x: float, baseline_fn,
                             careful: bool):
         """Return (points_transform_fn, width_scale, advance)."""
         v = self.var
-        slant = math.radians(self.s.slant_deg + rng.signed(1.2 + 1.5 * v))
+        slant = math.radians(self.s.slant_deg + rng.signed(2.0))
         rot = math.radians(rng.signed(0.3 + 0.6 * v))
-        sx = 1.0 + rng.signed(0.02 + 0.05 * v) - (0.03 if careful else 0.0)
-        sy = 1.0 + rng.signed(0.03 + 0.05 * v)
+        sx = 1.0 + rng.signed(0.04) - (0.02 if careful else 0.0)
+        sy = 1.0 + rng.signed(0.04)
         dy = rng.gauss(0.0, 0.045 + 0.08 * v) * self.xh * 0.28  # baseline breathing
-        width_scale = 1.0 + rng.signed(0.02 + 0.04 * v)  # лёгкая живость толщины
+        width_scale = 1.0 + 0.3 * rng.uniform(0, 1)  # давление: 1.0-1.3 от базы
 
         # contour noise in glyph units — длинная волна, без «дрожи»
         wob_amp = (0.0010 + 0.002 * v) * (1.6 if careful else 1.0)
@@ -194,10 +189,18 @@ class Writer:
         # по её касательной, вошли в следующую по её касательной.
         # Без случайных провисов — только живая траектория.
         k = dist * (0.55 + 0.15 * rng.uniform(0, 1))
-        # лёгкий случайный прогиб — как у руки: дуга чуть «дышит»
+        # лёгкий случайный прогиб — как у руки
         sag = rng.signed(0.03 + 0.03 * self.var) * self.xh
-        m0 = (exit_dir[0] * k, exit_dir[1] * k + sag)
-        m1 = (entry_dir[0] * k, entry_dir[1] * k + sag)
+        # никаких гигантских петель: высота дуги ограничена зоной стыка
+        lo = min(exit_p[1], entry_p[1]) - 0.30 * self.xh
+        hi = max(exit_p[1], entry_p[1]) + 0.55 * self.xh
+
+        def ctl(anchor, d):
+            y = max(lo, min(hi, anchor[1] + d[1] * k + sag))
+            return (d[0] * k, y - anchor[1])
+
+        m0 = ctl(exit_p, exit_dir)
+        m1 = ctl(entry_p, entry_dir)
         pts = hermite(exit_p, m0, entry_p, m1, samples=18)
         # tiny lateral wobble on the connector
         n = Noise1D(rng.derive(9), wavelength=dist * 0.6,
@@ -241,9 +244,30 @@ class Writer:
 
                 form = self._pick_form(crng, ch, prev_ch, prev_form)
                 if form is None:
-                    # unknown character: skip with a small gap
+                    # неизвестный символ: прямоугольная заглушка, ошибка в лог
+                    import logging
+                    logging.getLogger("handwriter").warning(
+                        "нет глифа для символа %r (U+%04X)", ch, ord(ch))
+                    if ci == 0:
+                        pen_x = word.x
+                    else:
+                        pen_x = pen_x + prev_adv
+                    prev_adv = 0.85 * self.xh
+                    bx, by = pen_x, baseline_fn(pen_x)
+                    hw, hh = 0.32 * self.xh, 0.46 * self.xh
+                    box = [(bx - hw, by - hh * 0.15), (bx + hw, by - hh * 0.15),
+                           (bx + hw, by + hh), (bx - hw, by + hh),
+                           (bx - hw, by - hh * 0.15)]
+                    poly = self._stroke_polygon(
+                        box, crng.derive(9), base_hw=self.pen_w * 0.5,
+                        taper_in=False, taper_out=False, pressure=1.0,
+                        rough_amp=0.0, samples_step=sample_step)
+                    if poly:
+                        out.append(InkPolygon(poly, shade=0.92))
                     prev_exit = None
+                    prev_form = None
                     prev_ch = ch
+                    first_in_word = False
                     continue
 
                 # horizontal position: advance tracking with slight squeeze
