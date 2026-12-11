@@ -107,6 +107,7 @@ class PreviewPanel(QWidget):
             cap.setObjectName("pageTitle")
             cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
             img = QLabel()
+            img.setObjectName("pageImg")
             img.setAlignment(Qt.AlignmentFlag.AlignCenter)
             img.setMinimumSize(200, 280)
             img.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)

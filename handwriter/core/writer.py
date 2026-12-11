@@ -97,9 +97,9 @@ class Writer:
             xr, yr = x - 0.45, y - 0.1
             x = 0.45 + xr * cos_r - yr * sin_r
             y = 0.1 + xr * sin_r + yr * cos_r
-            # 5) to page space
+            # 5) to page space (page Y grows downward, glyph Y grows upward)
             px = pen_x + x * self.xh
-            py = baseline_fn(px) + y * self.xh + dy
+            py = baseline_fn(px) - y * self.xh + dy
             return (px, py)
 
         adv = form.adv * self.xh * sx * GlyphLibrary.ADV_SCALE * (1.0 + rng.signed(0.02 + 0.05 * v))
@@ -217,8 +217,8 @@ class Writer:
                 # entry/exit anchors in page space
                 entry_p = transform(form.entry)
                 exit_p = transform(form.exit)
-                exit_dir = (1.0, 0.20 + rng.signed(0.16))
-                entry_dir = (1.0, 0.18 + rng.signed(0.16))
+                exit_dir = (1.0, -(0.20 + rng.signed(0.16)))   # page Y: up = minus
+                entry_dir = (1.0, -(0.18 + rng.signed(0.16)))
 
                 # connector from the previous letter
                 if prev_exit is not None and prev_form is not None:

@@ -68,14 +68,23 @@ QPlainTextEdit, QTextEdit {
 }
 
 QScrollArea#previewScroll {
-    background: transparent;
+    background: #ececf0;
     border: none;
 }
 
-QLabel#card {
+QScrollArea#previewScroll QWidget {
+    background: #ececf0;
+}
+
+QFrame#card {
     background: #ffffff;
     border: 1px solid #e8e8ed;
     border-radius: 14px;
+}
+
+QLabel#pageImg {
+    background: #ffffff;
+    border-radius: 10px;
 }
 
 QLabel#hint {
@@ -90,11 +99,11 @@ QLabel#statusText {
 QLabel#pageTitle {
     font-size: 12px;
     font-weight: 600;
-    color: #8e8e93;
-    padding: 2px 8px;
-    background: #ffffff;
-    border: 1px solid #e8e8ed;
-    border-radius: 8px;
+    color: #6e6e73;
+    padding: 3px 12px;
+    background: #e3e3e9;
+    border: none;
+    border-radius: 9px;
 }
 
 QProgressBar {

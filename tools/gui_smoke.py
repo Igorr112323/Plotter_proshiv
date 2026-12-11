@@ -39,21 +39,6 @@ def main() -> None:
         os.makedirs(os.path.dirname(out), exist_ok=True)
         pix.save(out)
         print("saved", out, pix.width(), "x", pix.height())
-        # also grab the settings dialog
-        dlg_ok = False
-        try:
-            from handwriter.gui.settings_dialog import SettingsDialog
-            dlg = SettingsDialog(win.settings, win)
-            dlg.resize(520, 480)
-            dlg.show()
-            pix2 = dlg.grab()
-            out2 = out.replace("gui_main", "gui_settings")
-            pix2.save(out2)
-            print("saved", out2, pix2.width(), "x", pix2.height())
-            dlg_ok = True
-            dlg.close()
-        except Exception as e:
-            print("settings dialog error:", e)
         app.quit()
 
     QTimer.singleShot(200, set_text)

@@ -21,6 +21,27 @@ def polys_flat(pages):
             for page in pages for ink in page.polygons]
 
 
+def test_letters_sit_above_baseline():
+    """Буквы стоят на базовой линии, а не висят под ней (переворот Y)."""
+    s = HandwritingSettings()
+    lib = get_library()
+    doc = DocText.from_plain("лимон")
+    layout = LayoutEngine(lib, s).layout(doc)
+    pages = Writer(lib, s, 11).render_pages(layout, sample_step_mm=0.3)
+    ys = [y for ink in pages[0].polygons for (_, y) in ink.pts]
+    assert ys, "нет штрихов"
+    baseline = s.margin_top_mm + s.line_height_mm * 0.72
+    xh = s.x_height_mm
+    y_min, y_max = min(ys), max(ys)
+    # строчные без выносных элементов: верх ~x-height над базовой линией
+    assert baseline - y_min > xh * 0.55, (
+        f"буквы не поднимаются над базовой линией: baseline={baseline}, "
+        f"y_min={y_min}")
+    assert y_max - baseline < xh * 0.35, (
+        f"буквы свисают под базовую линию (перевёрнуты): baseline={baseline}, "
+        f"y_max={y_max}")
+
+
 def test_same_seed_deterministic():
     a = polys_flat(render_polys("проверка зерна", seed=1234))
     b = polys_flat(render_polys("проверка зерна", seed=1234))
