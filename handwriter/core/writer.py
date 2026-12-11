@@ -50,7 +50,7 @@ def _morph_form(rng: Rng, a: GlyphForm, b: GlyphForm) -> GlyphForm:
     Оба варианта имеют одинаковую структуру штрихов (канонические 28 точек),
     поэтому смешивание попарно даёт новую, никогда не повторяющуюся букву.
     """
-    alpha = rng.uniform(0.22, 0.78)
+    alpha = rng.uniform(0.32, 0.68)
 
     def lerp(p, q):
         return (p[0] + (q[0] - p[0]) * alpha,
@@ -129,7 +129,7 @@ class Writer:
         width_scale = 1.0   # нажатие всегда одинаковое
 
         # contour noise in glyph units — длинная волна, без «дрожи»
-        wob_amp = (0.0015 + 0.003 * v) * (1.6 if careful else 1.0)
+        wob_amp = (0.0010 + 0.002 * v) * (1.6 if careful else 1.0)
         n1 = Noise1D(rng.derive(3), wavelength=0.55, amplitude=wob_amp, octaves=1)
         n2 = Noise1D(rng.derive(4), wavelength=0.55, amplitude=wob_amp, octaves=1)
 
@@ -199,7 +199,7 @@ class Writer:
         pts = hermite(exit_p, m0, entry_p, m1, samples=18)
         # tiny lateral wobble on the connector
         n = Noise1D(rng.derive(9), wavelength=dist * 0.6,
-                    amplitude=0.012 * self.xh * (0.6 + self.var), octaves=1)
+                    amplitude=0.006 * self.xh * (0.6 + self.var), octaves=1)
         out = []
         for i, (x, y) in enumerate(pts):
             t = i / (len(pts) - 1)
@@ -354,13 +354,13 @@ class Writer:
                     kind = st["k"]
                     base_hw = self.pen_w * 0.5 * KIND_WIDTH.get(kind, 1.0) * st["w"] * wscale
                     if first_in_word and kind == "main":
-                        base_hw *= 1.0 + 0.10 * (0.4 + self.var)
+                        base_hw *= 1.0 + 0.05 * (0.4 + self.var)
                     poly = self._stroke_polygon(
                         pts_mm, srng, base_hw=base_hw,
                         taper_in=False,
                         taper_out=False,
                         pressure=1.0,
-                        rough_amp=self.pen_w * (0.015 + 0.015 * self.var),
+                        rough_amp=self.pen_w * (0.005 + 0.005 * self.var),
                         samples_step=sample_step)
                     if poly:
                         out.append(InkPolygon(poly, shade=1.0))

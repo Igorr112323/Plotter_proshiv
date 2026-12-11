@@ -26,6 +26,22 @@ OUT = os.path.join(ROOT, "handwriter", "assets", "glyphs", "pen_real.json")
 WEIGHTS = (400, 530, 680)
 N_PTS = 28
 
+
+def smooth(poly, passes=3, window=9):
+    """Скругление углов (Chaikin) — убирает угловатость скелета,
+    не схлопывая короткие штрихи (скользящее среднее на них разрушало формы)."""
+    pts = [tuple(p) for p in poly]
+    if len(pts) < 3:
+        return [[p[0], p[1]] for p in pts]
+    for _ in range(passes):
+        out = [pts[0]]
+        for a, b in zip(pts, pts[1:]):
+            out.append((a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25))
+            out.append((a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75))
+        out.append(pts[-1])
+        pts = out
+    return [[p[0], p[1]] for p in pts]
+
 DOTS_NEED = {"ё": 2, "Ё": 2, "й": 1, "Й": 1}
 
 
@@ -58,17 +74,19 @@ def unit_tangent(a, b):
 
 
 def main():
-    base = TTFont(FONT)
+    font_path = sys.argv[1] if len(sys.argv) > 1 else FONT
+    out_path = sys.argv[2] if len(sys.argv) > 2 else OUT
+    name = os.path.basename(font_path).replace(".ttf", "")
     merged = {}
     tmpdir = tempfile.mkdtemp()
 
     for w in WEIGHTS:
-        f = TTFont(FONT)
+        f = TTFont(font_path)
         try:
             instantiateVariableFont(f, {"wght": w}, inplace=True)
         except Exception:
             pass  # не вариативный — берём как есть
-        path = os.path.join(tmpdir, f"caveat{w}.ttf")
+        path = os.path.join(tmpdir, f"{name}{w}.ttf")
         f.save(path)
         data = build(path)
         glyphs = data.get("glyphs", data)
@@ -81,7 +99,7 @@ def main():
         for form in forms:
             strokes = []
             for st in form.get("strokes", []):
-                pts = resample(st["p"], N_PTS)
+                pts = resample(smooth(st["p"], passes=3), N_PTS)
                 strokes.append({"k": st.get("k", "main"),
                                 "w": st.get("w", 1.0), "p": pts})
             if not strokes:
@@ -169,12 +187,12 @@ def main():
         if out_forms:
             chars[ch] = out_forms
 
-    with open(OUT, "w", encoding="utf-8") as f:
-        json.dump({"style": "caveat-weights", "units": "x-height",
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump({"style": f"{name.lower()}-weights", "units": "x-height",
                    "glyphs": chars}, f, ensure_ascii=False, separators=(",", ":"))
     n = sum(len(v) for v in chars.values())
-    print(f"{OUT}: {len(chars)} символов, {n} форм "
-          f"({len(WEIGHTS)} начертания Caveat, морф-готовые)")
+    print(f"{out_path}: {len(chars)} символов, {n} форм "
+          f"({len(WEIGHTS)} начертания {name}, морф-готовые, сглаженные)")
 
 
 if __name__ == "__main__":
