@@ -144,6 +144,21 @@ def trace_strokes(skel: np.ndarray):
     return strokes
 
 
+def anchor_stroke(points, side: str):
+    """Якорь соединения у базовой линии — как в человеческой скорописи.
+
+    Точка входа/выхода выбирается среди точек у нижней трети буквы:
+    связки идут низко и плавно, а не режут букву по диагонали.
+    """
+    if not points:
+        return None
+    zone = [p for p in points if -0.2 <= p[1] <= 0.55]
+    cand = zone or points
+    if side == "in":
+        return min(cand, key=lambda p: (p[0], abs(p[1] - 0.20)))
+    return max(cand, key=lambda p: (p[0], -abs(p[1] - 0.20)))
+
+
 def rdp_safe(poly, eps: float):
     """RDP, устойчивый к замкнутым полилиниям (петли «о», «с» и т.п.)."""
     if len(poly) < 3:
@@ -267,10 +282,13 @@ def build(font_path: str) -> dict:
         join = ch in JOINABLE
         for strokes in strokes_variants:
             vpts = [p for (k, w, pts) in strokes for p in pts]
-            entry = anchor(vpts, adv, "in")
-            exit_ = anchor(vpts, adv, "out")
+            entry = anchor_stroke(vpts, "in")
+            exit_ = anchor_stroke(vpts, "out")
+            # шаг не меньше ширины чернил — буквы не слипаются
+            ink_w = max(p[0] for p in vpts) - min(p[0] for p in vpts)
+            adv_eff = max(adv, ink_w + 0.24)
             glyphs_out.setdefault(ch, []).append({
-                "adv": round(adv, 4),
+                "adv": round(adv_eff, 4),
                 "entry": [round(entry[0], 4), round(entry[1], 4)] if entry else None,
                 "exit": [round(exit_[0], 4), round(exit_[1], 4)] if exit_ else None,
                 "join_in": join,

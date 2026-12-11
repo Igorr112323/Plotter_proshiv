@@ -74,7 +74,7 @@ class Writer:
         sx = 1.0 + rng.signed(0.018 + 0.04 * v) - (0.03 if careful else 0.0)
         sy = 1.0 + rng.signed(0.022 + 0.045 * v)
         dy = rng.gauss(0.0, 0.045 + 0.08 * v) * self.xh * 0.28  # baseline breathing
-        width_scale = 1.0 + rng.gauss(0.0, 0.05 + 0.08 * v) + (0.08 if careful else 0.0)
+        width_scale = 1.0   # нажатие всегда одинаковое
 
         # contour noise in glyph units — длинная волна, без «дрожи»
         wob_amp = (0.0035 + 0.006 * v) * (1.6 if careful else 1.0)
@@ -122,15 +122,8 @@ class Writer:
         rn = Noise1D(rng.derive(8), wavelength=max(2, n * 0.22), amplitude=rough_amp, octaves=1)
 
         def hw(t: float, p: Point) -> float:
-            # pressure profile: gentle swell in the middle, tapered ends
-            prof = 0.80 + 0.30 * math.sin(math.pi * min(1.0, max(0.0, t)))
-            prof *= (1.0 + 0.10 * pn(t * n * 0.5))
-            prof *= pressure
-            if taper_in and t < 0.14:
-                prof *= 0.45 + 0.55 * (t / 0.14)
-            if taper_out and t > 0.82:
-                prof *= 0.42 + 0.58 * ((1.0 - t) / 0.18)
-            return base_hw * prof
+            # нажатие постоянное: толщина неизменна по всей длине штриха
+            return base_hw
 
         poly = stroke_outline(pts, hw, roughness=rn)
         return poly if len(poly) >= 3 else None
@@ -209,7 +202,7 @@ class Writer:
                     crng, form, pen_x, baseline_fn, careful)
                 # keep the same connected-letter tightening the layout measures
                 if prev_ch and prev_ch.isalpha() and ch.isalpha():
-                    adv *= 0.95
+                    adv *= 0.97
                 if word.squeeze != 1.0:
                     adv *= word.squeeze
                 prev_adv = adv
@@ -235,13 +228,12 @@ class Writer:
                                                entry_dir, crng.derive(ci),
                                                first_in_word=False)
                         if cpts:
-                            # word start press: slightly thicker first connector
-                            press = 0.92 + 0.16 * (0.3 if first_in_word else 1.0)
+                            # одна и та же толщина пера — связка как часть буквы
                             poly = self._stroke_polygon(
                                 cpts, crng.derive(50 + ci),
-                                base_hw=self.pen_w * 0.52 * KIND_WIDTH["thin"],
-                                taper_in=True, taper_out=True,
-                                pressure=press, rough_amp=self.pen_w * 0.06,
+                                base_hw=self.pen_w * 0.5,
+                                taper_in=False, taper_out=False,
+                                pressure=1.0, rough_amp=self.pen_w * 0.06,
                                 samples_step=sample_step)
                             if poly:
                                 out.append(InkPolygon(poly, shade=0.92))
@@ -298,9 +290,9 @@ class Writer:
                         base_hw *= 1.0 + 0.10 * (0.4 + self.var)
                     poly = self._stroke_polygon(
                         pts_mm, srng, base_hw=base_hw,
-                        taper_in=True,
-                        taper_out=kind != "dot",
-                        pressure=1.0 + (0.06 if careful else 0.0),
+                        taper_in=False,
+                        taper_out=False,
+                        pressure=1.0,
                         rough_amp=self.pen_w * (0.05 + 0.05 * self.var),
                         samples_step=sample_step)
                     if poly:
