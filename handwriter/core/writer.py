@@ -66,6 +66,18 @@ def _morph_form(rng: Rng, a: GlyphForm, b: GlyphForm) -> GlyphForm:
         "join_out": a.join_out,
         "strokes": [],
     }
+    if a.entry_dir and b.entry_dir:
+        d = lerp(a.entry_dir, b.entry_dir)
+        n = math.hypot(*d) or 1.0
+        data["entry_dir"] = (d[0] / n, d[1] / n)
+    else:
+        data["entry_dir"] = a.entry_dir or b.entry_dir
+    if a.exit_dir and b.exit_dir:
+        d = lerp(a.exit_dir, b.exit_dir)
+        n = math.hypot(*d) or 1.0
+        data["exit_dir"] = (d[0] / n, d[1] / n)
+    else:
+        data["exit_dir"] = a.exit_dir or b.exit_dir
     for sa, sb in zip(a.strokes, b.strokes):
         data["strokes"].append({
             "k": sa["k"],
@@ -117,7 +129,7 @@ class Writer:
         width_scale = 1.0   # нажатие всегда одинаковое
 
         # contour noise in glyph units — длинная волна, без «дрожи»
-        wob_amp = (0.0035 + 0.006 * v) * (1.6 if careful else 1.0)
+        wob_amp = (0.0015 + 0.003 * v) * (1.6 if careful else 1.0)
         n1 = Noise1D(rng.derive(3), wavelength=0.55, amplitude=wob_amp, octaves=1)
         n2 = Noise1D(rng.derive(4), wavelength=0.55, amplitude=wob_amp, octaves=1)
 
@@ -187,7 +199,7 @@ class Writer:
         pts = hermite(exit_p, m0, entry_p, m1, samples=18)
         # tiny lateral wobble on the connector
         n = Noise1D(rng.derive(9), wavelength=dist * 0.6,
-                    amplitude=0.028 * self.xh * (0.6 + self.var), octaves=1)
+                    amplitude=0.012 * self.xh * (0.6 + self.var), octaves=1)
         out = []
         for i, (x, y) in enumerate(pts):
             t = i / (len(pts) - 1)
@@ -250,8 +262,21 @@ class Writer:
                 # entry/exit anchors in page space
                 entry_p = transform(form.entry) if form.entry else None
                 exit_p = transform(form.exit) if form.exit else None
-                exit_dir = (1.0, -(0.20 + rng.signed(0.16)))   # page Y: up = minus
-                entry_dir = (1.0, -(0.18 + rng.signed(0.16)))
+                # направление пера из реальной траектории (в координатах листа)
+                def _page_dir(anchor_pt, gdir, fallback):
+                    if anchor_pt is None or gdir is None:
+                        return fallback
+                    p0 = transform(anchor_pt)
+                    p1 = transform((anchor_pt[0] + gdir[0],
+                                    anchor_pt[1] + gdir[1]))
+                    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+                    n = math.hypot(dx, dy) or 1.0
+                    return (dx / n, dy / n)
+
+                exit_dir = _page_dir(form.exit, form.exit_dir,
+                                     (1.0, -(0.20 + rng.signed(0.16))))
+                entry_dir = _page_dir(form.entry, form.entry_dir,
+                                      (1.0, -(0.18 + rng.signed(0.16))))
 
                 # connector from the previous letter
                 if prev_exit is not None and prev_form is not None and entry_p is not None:
@@ -264,7 +289,9 @@ class Writer:
                     if self.var > 0.72:
                         p_connect = 0.80
                     if can_join and crng.chance(p_connect):
-                        cpts = self._connector(prev_exit, exit_dir, entry_p,
+                        cpts = self._connector(prev_exit,
+                                               prev_exit_dir or exit_dir,
+                                               entry_p,
                                                entry_dir, crng.derive(ci),
                                                first_in_word=False)
                         if cpts:
@@ -333,7 +360,7 @@ class Writer:
                         taper_in=False,
                         taper_out=False,
                         pressure=1.0,
-                        rough_amp=self.pen_w * (0.03 + 0.03 * self.var),
+                        rough_amp=self.pen_w * (0.015 + 0.015 * self.var),
                         samples_step=sample_step)
                     if poly:
                         out.append(InkPolygon(poly, shade=1.0))

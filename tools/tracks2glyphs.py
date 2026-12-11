@@ -167,8 +167,8 @@ def main():
             for st in strokes_px:
                 poly = [((x - x_min) * scale,
                          (y - y_base) * scale - below) for x, y in st]
-                poly = smooth(poly, passes=4, window=7)
-                poly = rdp_safe(poly, 0.025)
+                poly = smooth(poly, passes=6, window=9)
+                poly = rdp_safe(poly, 0.032)
                 if len(poly) >= 2:
                     norm.append(poly)
             if not norm:
@@ -242,10 +242,24 @@ def main():
                 exit_ = min(cand, key=lambda q: (-q[0], abs(q[1] - 0.20)))
 
             adv_eff = max(0.35, (x1 - x0) + 0.24)
+
+            def unit_tangent(a, b):
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                n = math.hypot(dx, dy) or 1.0
+                return [dx / n, dy / n]
+
+            # касательные пера: куда движется рука при постановке и подъёме
+            first_stroke = forms[0]["p"]
+            last_stroke = forms[-1]["p"]
+            in_dir = unit_tangent(first_stroke[0], first_stroke[min(3, len(first_stroke) - 1)])
+            out_dir = unit_tangent(last_stroke[max(0, len(last_stroke) - 4)], last_stroke[-1])
+
             chars.setdefault(ch, []).append({
                 "adv": round(adv_eff, 4),
                 "entry": [round(entry[0], 4), round(entry[1], 4)],
                 "exit": [round(exit_[0], 4), round(exit_[1], 4)],
+                "entry_dir": [round(in_dir[0], 3), round(in_dir[1], 3)],
+                "exit_dir": [round(out_dir[0], 3), round(out_dir[1], 3)],
                 "join_in": ch in JOINABLE,
                 "join_out": ch in JOINABLE,
                 "strokes": [

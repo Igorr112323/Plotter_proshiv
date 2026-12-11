@@ -17,7 +17,8 @@ ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 
 class GlyphForm:
     __slots__ = ("adv", "entry", "exit", "strokes", "outlines",
-                 "join_in", "join_out", "char", "form_idx")
+                 "join_in", "join_out", "char", "form_idx",
+                 "entry_dir", "exit_dir")
 
     def __init__(self, char: str, form_idx: int, data: dict) -> None:
         self.char = char
@@ -27,6 +28,10 @@ class GlyphForm:
         exit_ = data.get("exit")
         self.entry = tuple(entry) if entry else None
         self.exit = tuple(exit_) if exit_ else None
+        ed = data.get("entry_dir")
+        xd = data.get("exit_dir")
+        self.entry_dir = tuple(ed) if ed else None
+        self.exit_dir = tuple(xd) if xd else None
         self.join_in = bool(data.get("join_in", True))
         self.join_out = bool(data.get("join_out", True))
         self.strokes = [
