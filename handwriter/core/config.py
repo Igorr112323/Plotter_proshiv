@@ -47,7 +47,7 @@ class HandwritingSettings:
     def pen_width_mm(self) -> float:
         if self.stroke_width_mm > 0:
             return self.stroke_width_mm
-        return round(self.x_height_mm * 0.098, 3)
+        return round(self.x_height_mm * 0.125, 3)
 
     def content_width_mm(self) -> float:
         return self.page_w_mm - self.margin_left_mm - self.margin_right_mm

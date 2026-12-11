@@ -32,6 +32,7 @@ TARGET = {
     "У": (1.45, 0.32), "Р": (1.42, 0.32),
 }
 DOT_BODY = ("ё", "й", "Ё", "Й")   # нормализуем по телу, без точек
+DOTS_NEED = {"ё": 2, "Ё": 2, "й": 1, "Й": 1}
 
 
 def target_metrics(ch: str):
@@ -166,23 +167,60 @@ def main():
             for st in strokes_px:
                 poly = [((x - x_min) * scale,
                          (y - y_base) * scale - below) for x, y in st]
-                poly = smooth(poly, passes=2)
-                poly = rdp_safe(poly, 0.018)
+                poly = smooth(poly, passes=4, window=7)
+                poly = rdp_safe(poly, 0.025)
                 if len(poly) >= 2:
                     norm.append(poly)
             if not norm:
                 continue
 
             forms = []
+            # верх тела буквы: точки ё/й парят заметно выше
+            body_top = max(
+                (max(y for _, y in poly) for poly in norm if len(poly) >= 6),
+                default=max((max(y for _, y in poly) for poly in norm),
+                            default=0.9),
+            )
             for poly in norm:
                 ys = [y for _, y in poly]
-                is_dot = (max(ys) - min(ys) < 0.30) and len(poly) <= 8
+                xs = [x for x, _ in poly]
+                diag = math.hypot(max(xs) - min(xs), max(ys) - min(ys))
+                is_dot = diag < 0.34 and min(ys) > body_top + 0.12
                 pts_r = resample(poly, PTS_PER_STROKE)
                 forms.append({
                     "k": "dot" if is_dot else "main",
                     "w": 1.35 if is_dot else 1.0,
                     "p": [[round(x, 4), round(y, 4)] for x, y in pts_r],
                 })
+
+            # гарантия точек: у ё/й метки обязательны (в записях иногда слипаются)
+            need = DOTS_NEED.get(ch, 0) - sum(1 for f in forms if f["k"] == "dot")
+            if need > 0:
+                import random as _rnd
+                rg = _rnd.Random(f"{ch}-{s}-{name}")
+                body_top = max((p[1] for f in forms if f["k"] == "main"
+                                for p in f["p"]), default=0.9)
+                body_w = max((p[0] for f in forms for p in f["p"]), default=0.8)
+                for k in range(need):
+                    if ch.lower() == "й":
+                        # бреве: маленькая дуга над буквой
+                        cx, cy = body_w * 0.5 + rg.uniform(-0.06, 0.06), \
+                                 body_top + 0.24
+                        arc = [[round(cx - 0.16 + 0.064 * i, 4),
+                                round(cy + 0.02 + 0.07 * (1 - (2 * i / 5 - 1) ** 2), 4)]
+                               for i in range(6)]
+                        forms.append({"k": "main", "w": 0.9, "p": arc})
+                        need -= 1
+                if need > 0:
+                    xs_pos = [body_w * 0.28, body_w * 0.70]
+                    for k in range(need):
+                        cx = xs_pos[k % 2] + rg.uniform(-0.05, 0.05)
+                        cy = body_top + 0.30 + rg.uniform(0.0, 0.10)
+                        forms.append({
+                            "k": "dot", "w": 1.35,
+                            "p": [[round(cx, 4), round(cy, 4)],
+                                  [round(cx + 0.03, 4), round(cy + 0.02, 4)]],
+                        })
 
             all_pts = [p for st in forms for p in st["p"]]
             x0 = min(x for x, _ in all_pts)

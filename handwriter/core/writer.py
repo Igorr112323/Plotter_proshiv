@@ -333,7 +333,7 @@ class Writer:
                         taper_in=False,
                         taper_out=False,
                         pressure=1.0,
-                        rough_amp=self.pen_w * (0.05 + 0.05 * self.var),
+                        rough_amp=self.pen_w * (0.03 + 0.03 * self.var),
                         samples_step=sample_step)
                     if poly:
                         out.append(InkPolygon(poly, shade=1.0))
