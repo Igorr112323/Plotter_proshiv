@@ -23,7 +23,19 @@ jobs:
           pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Run tests
-        run: python -m pytest tests/ -v --tb=long
+        run: python -m pytest tests/ -v --tb=long --junitxml=junit.xml
+
+      - name: Annotate test failures
+        if: always()
+        run: python .github/annotate_junit.py junit.xml
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-report
+          path: junit.xml
+          if-no-files-found: ignore
 
       - name: Build EXE
         run: python -m PyInstaller --clean --noconfirm PlotterText.spec
