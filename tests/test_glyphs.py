@@ -61,7 +61,16 @@ def test_lowercase_not_bold_for_yo(lib):
     """«Ё» не должна быть жирнее «Е» — та же форма + две точки."""
     e = lib.forms_for("Е")[0]
     yo = lib.forms_for("Ё")[0]
-    # у Ё ровно два дополнительных контура-точки поверх формы Е
-    assert len(yo.outlines) >= len(e.outlines) + 2, (
-        f"у Ё {len(yo.outlines)} контуров, у Е {len(e.outlines)} — "
-        "ожидались две точки сверху")
+    e_strokes = getattr(e, "strokes", None) or []
+    yo_strokes = getattr(yo, "strokes", None) or []
+    if e_strokes or yo_strokes:
+        # штриховая схема (траектории пера): те же штрихи + две точки сверху
+        e_dots = sum(1 for s in e_strokes if s.get("k") == "dot")
+        yo_dots = sum(1 for s in yo_strokes if s.get("k") == "dot")
+        assert yo_dots >= e_dots + 2, (
+            f"у Ё {yo_dots} точек, у Е {e_dots} — ожидались две точки сверху")
+    else:
+        # у Ё ровно два дополнительных контура-точки поверх формы Е
+        assert len(yo.outlines) >= len(e.outlines) + 2, (
+            f"у Ё {len(yo.outlines)} контуров, у Е {len(e.outlines)} — "
+            "ожидались две точки сверху")
