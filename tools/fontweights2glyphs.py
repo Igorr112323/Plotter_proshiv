@@ -112,27 +112,35 @@ def _finish_form(ch, strokes, body, idx):
     all_pts = [p for f in strokes for p in f["p"]]
     x0 = min(p[0] for p in all_pts)
     x1 = max(p[0] for p in all_pts)
-    # зона «ножек»: кончики нисходящих хвостов (р, у) и уходящие вверх
-    # выносные штрихи не должны ловиться якорями
-    feet = [p for p in all_pts if 0.0 <= p[1] <= 0.30]
-    if not feet:
-        feet = [p for p in all_pts if -0.28 <= p[1] <= 0.45] or all_pts
-    entry = min(feet, key=lambda q: (q[0], abs(q[1] - 0.12)))
-    exit_ = max(feet, key=lambda q: (q[0], abs(q[1] - 0.12)))
+    # Якоря и касательные — естественный ход пера: вход — конец штриха,
+    # куда перо СТАВИТСЯ (самый левый, у основания), выход — конец штриха,
+    # откуда перо УХОДИТ (самый правый). Касательные — направление движения
+    # пера ВНУТРЬ и НАРУЖУ буквы: дуга связи сопрягается с буквой плавно,
+    # без изломов. Никаких случайных провисов — только живая траектория.
+    ends = []
+    for st in body:
+        P = st["p"]
+        ends.append((P[0], st, True))
+        ends.append((P[-1], st, False))
+    if not ends:
+        ends.append(([0.0, 0.0], body[0], True))
 
-    def anchor_tangent(pt):
-        best, best_d = [1.0, 0.0], 1e9
-        for st in body:
-            P = st["p"]
-            for a, b in zip(P, P[1:]):
-                mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
-                d = (mx - pt[0]) ** 2 + (my - pt[1]) ** 2
-                if d < best_d:
-                    best_d, best = d, unit_tangent(a, b)
-        return best
+    entry, est, eat_start = min(ends, key=lambda e: (e[0][0], e[0][1]))
+    exit_, xst, xat_start = max(ends, key=lambda e: e[0][0])
 
-    in_dir = anchor_tangent(entry)
-    out_dir = anchor_tangent(exit_)
+    def travel_dir(st, at_start, into):
+        P = st["p"]
+        j = min(3, len(P) - 1)
+        if at_start:
+            a, b = P[0], P[j]
+        else:
+            a, b = P[-1], P[max(0, len(P) - 1 - j)]
+        if not into:
+            a, b = b, a
+        return unit_tangent(a, b)
+
+    in_dir = travel_dir(est, eat_start, into=True)   # перо входит по in_dir
+    out_dir = travel_dir(xst, xat_start, into=False)  # перо уходит по out_dir
 
     rg = random.Random(f"{ch}-{idx}")
     # ядро буквы (без уходящих вверх хвостов): флажок «т» и точки ё/й
@@ -180,8 +188,8 @@ def _finish_form(ch, strokes, body, idx):
                 t = i / 10
                 fx = core_x0 + body_w * (0.12 + 0.76 * t)
                 flag.append([round(fx, 4),
-                             round(fy + 0.03 * math.sin(t * math.pi * 2.4), 4)])
-            strokes.append({"k": "main", "w": 0.85, "p": flag})
+                             round(fy + 0.045 * math.sin(t * math.pi * 2.4), 4)])
+            strokes.append({"k": "main", "w": 1.15, "p": flag})
 
     adv_eff = max(0.35, (x1 - x0) + 0.24)
     return {
