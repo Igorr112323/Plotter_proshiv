@@ -44,6 +44,37 @@ class PageInk:
 KIND_WIDTH = {"main": 1.0, "thin": 0.68, "dot": 1.12}
 
 
+def _morph_form(rng: Rng, a: GlyphForm, b: GlyphForm) -> GlyphForm:
+    """Смесь двух реальных вариантов буквы — непрерывное пространство форм.
+
+    Оба варианта имеют одинаковую структуру штрихов (канонические 28 точек),
+    поэтому смешивание попарно даёт новую, никогда не повторяющуюся букву.
+    """
+    alpha = rng.uniform(0.22, 0.78)
+
+    def lerp(p, q):
+        return (p[0] + (q[0] - p[0]) * alpha,
+                p[1] + (q[1] - p[1]) * alpha)
+
+    data = {
+        "adv": a.adv + (b.adv - a.adv) * alpha,
+        "entry": lerp(a.entry, b.entry) if (a.entry and b.entry)
+                 else (a.entry or b.entry),
+        "exit": lerp(a.exit, b.exit) if (a.exit and b.exit)
+                else (a.exit or b.exit),
+        "join_in": a.join_in,
+        "join_out": a.join_out,
+        "strokes": [],
+    }
+    for sa, sb in zip(a.strokes, b.strokes):
+        data["strokes"].append({
+            "k": sa["k"],
+            "w": sa["w"] + (sb["w"] - sa["w"]) * alpha,
+            "p": [lerp(p, q) for p, q in zip(sa["p"], sb["p"])],
+        })
+    return GlyphForm(a.char, a.form_idx, data)
+
+
 class Writer:
     def __init__(self, lib: GlyphLibrary, settings: HandwritingSettings, seed: int) -> None:
         self.lib = lib
@@ -63,6 +94,15 @@ class Writer:
         # context hint: prefer a form whose entry height suits the previous exit
         avoid = prev_form if (prev_form and prev_ch == ch) else None
         form = rng.pick_avoiding(forms, avoid=(avoid.form_idx if avoid else None))
+        # морфинг реальных вариантов: каждая буква уникальна
+        partners = [f for f in forms
+                    if f is not form
+                    and len(f.strokes) == len(form.strokes)
+                    and not f.outlines and not form.outlines
+                    and all(len(sf["p"]) == len(tf["p"])
+                            for sf, tf in zip(f.strokes, form.strokes))]
+        if partners:
+            return _morph_form(rng, form, rng.choice(partners))
         return form
 
     def _instance_transform(self, rng: Rng, form: GlyphForm, pen_x: float, baseline_fn,
