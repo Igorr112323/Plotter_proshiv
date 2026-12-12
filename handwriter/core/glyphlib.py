@@ -236,11 +236,17 @@ class GlyphForm:
         overshoot its advance.
         """
         ink_w = self.x_max - self.x_min
-        tail = 0.17 if not self.char.isupper() else 0.20
-        # real ink width + a natural gap; the stored advance is only a hint
-        # (for round letters it is almost twice the ink and would push the
-        # letters apart into a "font with gaps" look)
-        return max(ink_w + tail, self.adv * 0.72, 0.42)
+        lowercase = not self.char.isupper()
+        tail = 0.10 if lowercase else 0.16
+        # A propisi hand keeps the letter inside its own step and joins it to
+        # the next one; the join arm itself covers 0.10-0.16 of the x-height.
+        # The step therefore follows the real ink of *this* glyph ("о" is one
+        # and a half x-heights wide, "ш" is two, "т" is one and a half), never
+        # the stored digitising hint, which for round letters is nearly twice
+        # the ink and pushes the letters apart into a "font with gaps" look.
+        # A rebuilt glyph can be a little wider than the original trace, so the
+        # floor is a bit above the leanest letters to keep joins short.
+        return max(ink_w + tail, self.adv * 0.62, 0.52 if lowercase else 0.62)
 
     # ------------------------------------------------------------------
     def chain_of(self, stroke_idx: int) -> int:

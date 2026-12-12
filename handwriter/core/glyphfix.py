@@ -197,76 +197,56 @@ def _join_tail(strokes: List[Stroke]) -> Optional[List[Stroke]]:
 # «р» / «Р»
 # ---------------------------------------------------------------------------
 def _fix_er(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
-    """«р» / «Р» по русским прописям.
+    """«р» / «Р» по прописям: мачта с петлёй сверху + круглая чаша справа.
 
-    Строчная «р» — не латинская «g» с замкнутой петлёй!  Это p-образная
-    буква: сверху вниз идёт длинная мачта, на высоте строки справа от неё
-    выписывается округлая чаша (как у «о»), и от чаши перо уходит ВНИЗ, чуть
-    ниже линии, коротким крючком вправо.  Именно отсутствие замкнутой петли
-    отличает русскую «р» от «g».
-
-    Заглавная «Р» — та же мачта во всю высоту, чаша в верхней половине и
-    короткая ножка-крючок у линии.
+    Траектория пера у строчной «р» (снизу вверх, как в прописях):
+      1) вход по линии слева, подъём вверх по мачте;
+      2) наверху — маленькая петля: вправо, вниз, влево и обратно на мачту;
+      3) спуск по мачте до уровня чаши;
+      4) чаша — окружность вправо, замыкается на мачте;
+      5) короткий хвостик вниз и выход вправо по строке.
+    Заглавная «Р» — то же, но чаша в верхней половине и крупнее.
     """
-    mains = _main_strokes(strokes)
-    if not mains:
-        return None
-    pts = [p for s_ in mains for p in _path(s_)]
-    x0 = min(p[0] for p in pts)
-    n = 40
-
-    def arc(cx: float, cy: float, rx: float, ry: float,
-            a_from: float, a_to: float, steps: int = n) -> List[Point]:
-        out_: List[Point] = []
-        for i in range(steps + 1):
-            a = math.radians(a_from + (a_to - a_from) * (i / steps))
-            out_.append((cx + rx * math.sin(a), cy - ry * math.cos(a)))
-        return out_
-
     if not upper:
-        # --- строчная «р» ---
-        stem_x = x0 + 0.055
-        asc = 1.30            # верх мачты
-        bowl_top, bowl_bot = 1.00, 0.14
-        # чаша заметно шире зазора от мачты: иначе «р» слипается в «g»-петлю
-        bw = 0.60
-        bh = bowl_top - bowl_bot
-        cx = stem_x + 0.075 + 0.5 * bw
-        cy = 0.5 * (bowl_top + bowl_bot)
-        path: List[Point] = [
-            (stem_x + 0.012, asc), (stem_x + 0.002, asc - 0.28),
-            (stem_x - 0.004, 0.72), (stem_x - 0.002, 0.46),
-            (stem_x + 0.006, bowl_bot + 0.02),
-        ]
-        # чаша: стартует у мачты на линии, идёт вправо, вверх и возвращается
-        # на мачту сверху — плавная дуга без «клюва»
-        path += arc(cx, cy, 0.5 * bw, 0.5 * bh, 180.0, -18.0, 48)
-        path += [(stem_x + 0.020, bowl_top - 0.06), (stem_x + 0.014, bowl_top - 0.20),
-                 (stem_x + 0.008, 0.62)]
-        # перо спускается по мачте и уходит вниз коротким крючком
-        path += [(stem_x + 0.006, 0.30), (stem_x + 0.008, -0.10),
-                 (stem_x + 0.045, -0.235), (stem_x + 0.120, -0.280),
-                 (stem_x + 0.190, -0.245), (stem_x + 0.235, -0.165),
-                 (stem_x + 0.250, -0.060)]
-        # выход к следующей букве — по линии вправо
-        path += [(stem_x + 0.300, 0.040), (stem_x + 0.380, 0.110),
-                 (stem_x + 0.470, 0.175)]
+        stem_x, top = 0.10, 1.32
+        bowl_cy, bowl_ry, bowl_rx = 0.56, 0.285, 0.285
     else:
-        # --- заглавная «Р» ---
-        stem_x = x0 + 0.055
-        top = 1.36
-        bowl_top, bowl_bot = 1.24, 0.56
-        bw, bh = 0.52, bowl_top - bowl_bot
-        cx = stem_x + bw * 0.44
-        cy = 0.5 * (bowl_top + bowl_bot)
-        path = [(stem_x + 0.012, top), (stem_x + 0.002, top - 0.14),
-                (stem_x - 0.004, 0.90), (stem_x - 0.002, 0.66),
-                (stem_x + 0.004, 0.52)]
-        path += arc(cx, cy, 0.5 * bw, 0.5 * bh, 176.0, -32.0, 44)
-        path += [(stem_x + 0.012, bowl_bot + 0.04), (stem_x + 0.014, 0.30),
-                 (stem_x + 0.020, 0.10), (stem_x + 0.060, 0.020),
-                 (stem_x + 0.135, 0.015), (stem_x + 0.215, 0.060),
-                 (stem_x + 0.290, 0.130)]
+        stem_x, top = 0.13, 1.36
+        bowl_cy, bowl_ry, bowl_rx = 0.98, 0.295, 0.305
+    cx = stem_x + bowl_rx + 0.012
+    loop_r = 0.082 if not upper else 0.095
+    foot = 0.03
+
+    path: List[Point] = [
+        # короткий вход по линии прямо под мачтой
+        (stem_x + 0.075, foot + 0.055),
+        (stem_x + 0.028, foot + 0.028), (stem_x + 0.006, foot + 0.075),
+        (stem_x, 0.40), (stem_x - 0.002, 0.80),
+        (stem_x + 0.004, 1.12), (stem_x + 0.012, top - 0.14),
+        (stem_x + 0.048, top + 0.032),
+        (stem_x + loop_r + 0.062, top + 0.006),
+        (stem_x + loop_r + 0.096, top - 0.125),
+        (stem_x + loop_r + 0.058, top - 0.258),
+        (stem_x + 0.076, top - 0.276),
+        (stem_x + 0.030, top - 0.186),
+        (stem_x + 0.022, top - 0.320),
+        (stem_x + 0.016, 1.02 if not upper else 1.18),
+        (stem_x + 0.012, bowl_cy),
+    ]
+    n = 48
+    for i in range(n + 1):
+        a = math.radians(360.0 * (i / n))
+        path.append((cx - bowl_rx * math.cos(a), bowl_cy + bowl_ry * math.sin(a)))
+    if not upper:
+        path += [(stem_x + 0.028, 0.30), (stem_x + 0.038, 0.10),
+                 (stem_x + 0.085, foot - 0.012),
+                 (stem_x + 0.175, foot + 0.018),
+                 (stem_x + 0.265, foot + 0.105)]
+    else:
+        path += [(stem_x + 0.032, 0.62), (stem_x + 0.042, 0.28),
+                 (stem_x + 0.078, 0.035),
+                 (stem_x + 0.168, 0.018), (stem_x + 0.258, 0.058),
+                 (stem_x + 0.335, 0.132)]
     out = [_make(path, "main", 1.0)]
     for s_ in strokes:
         if s_["k"] == "dot":
@@ -374,62 +354,111 @@ def _fix_soft(strokes: List[Stroke], ch: str) -> Optional[List[Stroke]]:
 
 
 def _fix_ve(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
-    """«в» / «В»: a stem with two round bowls stacked on its right.
+    """«в» / «В» по эталону прописи: верхний завиток + ОДНА нижняя чаша.
 
-    The stored glyph is two open hooks that never close, so the letter reads as
-    a Latin «B» or as a squiggle.  A hand writes «в» as one movement: stem down,
-    small upper bowl, big lower bowl, both closing on the stem, then the join.
+    В прописях строчная «в» — это мачта, наверху которой выписан узкий
+    завиток-петля (он поднимается выше строки), а ниже, на высоте строки,
+    лежит одна круглая чаша справа.  Обе части замыкаются на мачте.
+    Вторая чаша превращает букву в латинскую «B», поэтому её нет.
     """
-    mains = [s for s in strokes if s["k"] == "main"]
-    if not mains:
-        return None
-    pts = [p for s_ in mains for p in _path(s_)]
-    x0 = min(p[0] for p in pts)
-    top = 1.32 if not upper else 1.40
-    bottom = 0.03
-
-    def arc(cx: float, cy: float, rx: float, ry: float,
-            a0: float, a1: float, steps: int = 34) -> List[Point]:
-        out_: List[Point] = []
-        for i in range(steps + 1):
-            a = math.radians(a0 + (a1 - a0) * (i / steps))
-            out_.append((cx + rx * math.sin(a), cy - ry * math.cos(a)))
-        return out_
-
-    # Две чаши справа от мачты, с чётким зазором между ними: у строчной
-    # маленькая верхняя (на высоте строки) и большая нижняя; у прописной —
-    # обе во всю высоту буквы.  Чаши не должны пересекаться, иначе «в»
-    # слипается в клубок.
-    if upper:
-        up = (0.98, 0.185, 0.225)     # cy, ry, rx
-        lo = (0.40, 0.285, 0.300)
-        stem0, stem_mid = x0 + 0.048, (0.62, 1.00, 0.38)
-        tail_y = (0.16, 0.05, 0.04)
+    if not upper:
+        stem_x = 0.085
+        loop_rx, loop_ry = 0.098, 0.128
+        loop_cy = 0.800
+        bowl_cy, bowl_r = 0.285, 0.245
     else:
-        up = (0.735, 0.175, 0.205)
-        lo = (0.295, 0.240, 0.265)
-        stem0, stem_mid = x0 + 0.042, (0.80, 0.58, 0.30)
-        tail_y = (0.12, 0.05, 0.04)
-    up_cy, up_ry, up_rx = up
-    lo_cy, lo_ry, lo_rx = lo
-    gap = (up_cy - up_ry) - (lo_cy + lo_ry)
-    if gap < 0.035:                  # страховка от смыкания чаш
-        mid = 0.5 * ((lo_cy + lo_ry) + (up_cy - up_ry))
-        lo_cy = mid - 0.018 - lo_ry
-        up_cy = mid + 0.018 + up_ry
+        stem_x = 0.105
+        loop_rx, loop_ry = 0.145, 0.215
+        loop_cy = 1.015
+        bowl_cy, bowl_r = 0.40, 0.325
+    foot = 0.03
+
+    def circ(cx: float, cy: float, rx: float, ry: float,
+             a0: float, a1: float, n: int = 44) -> List[Point]:
+        out: List[Point] = []
+        for i in range(n + 1):
+            a = math.radians(a0 + (a1 - a0) * (i / n))
+            out.append((cx - rx * math.cos(a), cy + ry * math.sin(a)))
+        return out
+
     path: List[Point] = [
-        (stem0, top), (stem0 - 0.013, top - 0.22),
-        (x0 + 0.024, stem_mid[0]), (x0 + 0.022, stem_mid[1]),
-        (x0 + 0.028, stem_mid[2]), (x0 + 0.036, 0.10),
-        (x0 + 0.055, bottom)]
-    # нижняя чаша от линии, затем верхняя — обе замыкаются на мачте
-    path += arc(x0 + 0.030 + lo_rx, lo_cy, lo_rx, lo_ry, 186.0, -26.0, 40)
-    path += [(x0 + 0.034, lo_cy + lo_ry + 0.030)]
-    path += [(x0 + 0.030, up_cy - up_ry - 0.030)]
-    path += arc(x0 + 0.030 + up_rx, up_cy, up_rx, up_ry, 196.0, -32.0, 36)
-    path += [(x0 + 0.060, up_cy - 0.085), (x0 + 0.092, tail_y[0]),
-             (x0 + 0.155, tail_y[1]), (x0 + 0.235, tail_y[2]),
-             (x0 + 0.315, tail_y[2] + 0.07)]
+        (stem_x + 0.25, foot + 0.085), (stem_x + 0.17, foot + 0.052),
+        (stem_x + 0.085, foot + 0.038), (stem_x + 0.022, foot + 0.048),
+        (stem_x + 0.003, foot + 0.105),
+        (stem_x, 0.40), (stem_x + 0.002, loop_cy - loop_ry + 0.05),
+    ]
+    lcx = stem_x + loop_rx * 0.55
+    path += circ(lcx, loop_cy, loop_rx, loop_ry, 0.0, 356.0, 40)
+    path += [(stem_x + 0.008, loop_cy - loop_ry - 0.045),
+             (stem_x + 0.010, bowl_cy + bowl_r * 0.55)]
+    bcx = stem_x + bowl_r + 0.010
+    path += circ(bcx, bowl_cy, bowl_r, bowl_r, 0.0, 356.0, 46)
+    path += [(stem_x + 0.030, 0.100), (stem_x + 0.090, foot + 0.010),
+             (stem_x + 0.185, foot + 0.045),
+             (stem_x + 0.275, foot + 0.120)]
+    out = [_make(path, "main", 1.0)]
+    for s_ in strokes:
+        if s_["k"] == "dot":
+            out.append(s_)
+    return out
+
+
+def _fix_hook_letter(strokes: List[Stroke], ch: str) -> Optional[List[Stroke]]:
+    """«л» / «м» по прописям: входной крючок, затем 1-2 округлых пика.
+
+    В прописях «л» начинается с крючка-засечки по линии (перо идёт вправо,
+    чуть поднимается и возвращается вниз-влево), из него — вверх в главную
+    петлю, вниз почти вертикальной ножкой к линии, и выход вправо.  «м» —
+    то же с двумя пиками.  Пики округлые, не острые зубцы.
+    """
+    lower = ch.lower()
+    if lower not in ("л", "м"):
+        return None
+    upper = ch.isupper()
+    foot = 0.035
+    if not upper:
+        h = 0.84
+        hook_w = 0.145
+        peak_gap = 0.400 if lower == "л" else 0.330
+        leg_dx = 0.150
+        x0 = 0.115
+    else:
+        h = 1.32
+        hook_w = 0.175
+        peak_gap = 0.560 if lower == "л" else 0.465
+        leg_dx = 0.200
+        x0 = 0.150
+
+    def up_arc(x_from: float, x_tip: float, y_from: float, y_tip: float,
+               steps: int = 20) -> List[Point]:
+        """Плавный подъём с округлой вершиной: купол, а не клин."""
+        out: List[Point] = []
+        span = x_tip - x_from
+        for i in range(steps + 1):
+            t = i / steps
+            # косинусный купол: у вершины шаг замедляется, склон круглый
+            x = x_from + span * (0.5 - 0.5 * math.cos(math.pi * t * 0.86))
+            y = y_from + (y_tip - y_from) * math.sin(math.pi * t * 0.5)
+            out.append((x, y))
+        return out
+
+    path: List[Point] = [
+        # крючок: по линии вправо, подъём и возврат вниз-влево
+        (x0 - hook_w, foot + 0.062), (x0 - hook_w * 0.45, foot + 0.026),
+        (x0 + 0.010, foot + 0.070), (x0 + 0.058, foot + 0.190),
+        (x0 + 0.062, foot + 0.330),
+    ]
+    for k in range(1 if lower == "л" else 2):
+        tip_x = x0 + 0.075 + peak_gap * k
+        x_from = path[-1][0]
+        y_from = path[-1][1] if k == 0 else foot + 0.24
+        path += up_arc(x_from, tip_x, y_from, h)[1:]
+        leg_x = tip_x + leg_dx
+        path += [(tip_x + leg_dx * 0.40, foot + 0.44),
+                 (tip_x + leg_dx * 0.80, foot + 0.16),
+                 (leg_x, foot + 0.04)]
+    end_x = path[-1][0]
+    path += [(end_x + 0.080, foot + 0.065), (end_x + 0.170, foot + 0.145)]
     out = [_make(path, "main", 1.0)]
     for s_ in strokes:
         if s_["k"] == "dot":
@@ -455,9 +484,39 @@ def _fix_de(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
     xs = [q[0] for q in bp]
     x0, x1 = min(xs), max(xs)
     if upper:
-        y1, y0 = 1.24, 0.03
-    else:
-        y1, y0 = 0.96, 0.03
+        # «Д» по эталону: широкая чаша на строке, из неё две ножки вниз и
+        # «золотой» перекладина-мостик.  Начинаем с правой ножки, выходим
+        # влево по линии, поднимаемся в левую ножку и замыкаем чашу.
+        left_x = x0 + 0.10
+        right_x = max(x1, x0 + 0.78) - 0.02
+        bowl_top = 0.86
+        leg = -0.16              # насколько ножки уходят под строку
+        # каждая ножка: сверху вниз и крючок вправо
+        path = [
+            # левая ножка: сверху (от чаши) вниз под строку, крючок влево
+            (left_x + 0.070, bowl_top - 0.02), (left_x + 0.020, bowl_top - 0.16),
+            (left_x - 0.006, 0.50), (left_x - 0.010, 0.18),
+            (left_x - 0.014, leg + 0.050), (left_x - 0.070, leg + 0.010),
+            (left_x - 0.125, leg + 0.030),
+            # по линии вправо и снова вверх в чашу
+            (left_x - 0.060, 0.030), (left_x + 0.045, 0.045),
+            (left_x + 0.120, bowl_top - 0.02),
+            (left_x + 0.240, bowl_top + 0.055),
+            (left_x + 0.360, bowl_top + 0.080),
+            (right_x - 0.020, bowl_top + 0.070), (right_x, bowl_top + 0.010),
+            # правая ножка вниз под строку и крючок вправо
+            (right_x - 0.012, 0.46), (right_x - 0.010, 0.10),
+            (right_x - 0.008, leg + 0.045), (right_x + 0.055, leg + 0.005),
+            (right_x + 0.125, leg + 0.020),
+            # выход вправо по линии
+            (right_x + 0.205, 0.075), (right_x + 0.280, 0.150),
+        ]
+        out = [_make(path, "main", 1.0)]
+        for s_ in strokes:
+            if s_["k"] == "dot":
+                out.append(s_)
+        return out
+    y1, y0 = 0.96, 0.03
     cx, cy = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
     # the bowl is a touch narrower than «о» so the open foot stays visible
     rx = max(0.27, 0.5 * (x1 - x0) * 0.86)
@@ -497,11 +556,11 @@ def _fix_be(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
     x0 = min(p[0] for p in pts)
     px = [p[0] for p in pts]
     ink_w = max(0.42, max(px) - min(px))
-    top = 1.44 if not upper else 1.52
+    top = 1.42 if not upper else 1.46
     # «Б» отличается от «В» тем, что нижняя чаша большая и во всю ширину,
-    # а верхняя — маленький козырёк у мачты.  Иначе буква читается как «В».
-    bowl_h = 0.70 if not upper else 0.86
-    bw = 0.44 if not upper else max(0.62, ink_w * 0.78)
+    # а верхняя — маленький козырёк у мачты.  Иначе буква читается как «В»/«б».
+    bowl_h = 0.70 if not upper else 0.70
+    bw = 0.44 if not upper else max(0.72, ink_w * 0.86)
     bottom = 0.03
     n = 96
     cx = x0 + 0.06 + 0.5 * bw
@@ -521,10 +580,10 @@ def _fix_be(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
     sx = sh[0] + 0.012
     if upper:
         # «Б»: мачта вверх, короткий козырёк вправо, и большая нижняя чаша
-        path += [(sx, sh[1] + 0.10), (sx + 0.005, 0.90),
-                 (sx + 0.010, 1.22), (sx + 0.012, top - 0.16),
-                 (sx + 0.016, top), (sx + 0.11, top + 0.004),
-                 (sx + 0.20, top - 0.045), (sx + 0.26, top - 0.10)]
+        path += [(sx, sh[1] + 0.10), (sx + 0.005, 0.86),
+                 (sx + 0.010, 1.16), (sx + 0.012, top - 0.18),
+                 (sx + 0.016, top), (sx + 0.14, top + 0.006),
+                 (sx + 0.30, top - 0.030), (sx + 0.40, top - 0.105)]
     else:
         path += [(sx, sh[1] + 0.10), (sx + 0.005, 0.62),
                  (sx + 0.010, 1.02), (sx + 0.012, top - 0.14),
@@ -1006,6 +1065,8 @@ _REBUILD = {
     "ь": ("soft", "ь"), "ъ": ("soft", "ъ"),
     "г": ("ge", False), "Г": ("ge", True),
     "з": ("ze", False), "З": ("ze", True),
+    "л": ("hook", "л"), "Л": ("hook", "Л"),
+    "м": ("hook", "м"), "М": ("hook", "М"),
     "ы": ("soft", "ы"), "Ы": ("soft", "Ы"),
     **{d: ("digit", d) for d in "0123456789"},
     # two-stroke letters whose traveller stroke starts where the first ends:
@@ -1055,6 +1116,8 @@ def rebuild_char(char: str, strokes: List[Stroke]) -> Optional[List[Stroke]]:
         return _fix_ge(strokes, spec[1])
     if kind == "ze":
         return _fix_ze(strokes, spec[1])
+    if kind == "hook":
+        return _fix_hook_letter(strokes, spec[1])
     if kind == "digit":
         return _fix_digit(strokes, spec[1])
     if kind == "chain":
