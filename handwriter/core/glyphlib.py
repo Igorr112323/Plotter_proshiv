@@ -291,7 +291,17 @@ class GlyphLibrary:
                         continue
                     data_form = dict(form)
                     if data_form.get("strokes"):
-                        data_form["strokes"] = _fix_strokes(ch, form["strokes"])
+                        fixed = _fix_strokes(ch, form["strokes"])
+                        data_form["strokes"] = fixed
+                        if fixed is not form["strokes"]:
+                            # The rebuild replaced the trace, so the stored
+                            # entry/exit anchors and their directions point at
+                            # the *old* geometry: a connector would climb to
+                            # the top of the letter or start in mid-air.
+                            # Drop them and let _analyse() take the real pen
+                            # touch-down / lift-off from the new strokes.
+                            for key in ("entry", "exit", "entry_dir", "exit_dir"):
+                                data_form.pop(key, None)
                     bucket = self.forms.setdefault(ch, [])
                     bucket.append(GlyphForm(ch, len(bucket), data_form))
 
