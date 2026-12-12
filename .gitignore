@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Build output
+build_out/
+dist/
+*.exe
+!PlotterText*.exe
+
+# Temp / OS
+.tmp_review/
+.tmp_qa/
+.tmp_*.png
+.DS_Store
+Thumbs.db
+
+# Generated previews (dev artifacts)
+out/
+*.png.bak
+tools/glyphs_out/
+tools/.stubs_build/
+
