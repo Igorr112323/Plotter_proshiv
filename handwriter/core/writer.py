@@ -614,12 +614,20 @@ class Writer:
         # bend (bezier-equivalent control points at ~0.4 / 0.5 of the gap).
         m0 = (exit_dir[0] * dist * 1.15, exit_dir[1] * dist * 1.15 + sag)
         m1 = (entry_dir[0] * dist * 1.45, entry_dir[1] * dist * 1.45 + sag)
-        # a join never climbs over the letters: clamp the tangent slopes
-        top = min(exit_p[1], entry_p[1]) - 0.40 * xh
-        bot = max(exit_p[1], entry_p[1]) + 0.22 * xh
+        # A join never climbs over the letters.  What matters is the curve's
+        # excursion, not the tangent itself: a cubic Hermite rises about
+        # 0.148 * |tangent| above the chord, so the vertical component of each
+        # tangent is capped to keep the bow inside a plausible band.
+        low_join = (base_y is not None
+                    and (base_y - exit_p[1]) < 0.35 * xh
+                    and (base_y - entry_p[1]) < 0.45 * xh)
+        vy_max = 0.80 * xh if low_join else 1.55 * xh
+        top = min(exit_p[1], entry_p[1]) - (0.12 * xh if low_join else 0.40 * xh)
+        bot = max(exit_p[1], entry_p[1]) + 0.18 * xh
 
         def clamp_v(m: Point, base: float) -> Point:
-            return (m[0], _clamp(base + m[1], top, bot) - base)
+            vy = _clamp(m[1], -vy_max, vy_max)
+            return (m[0], _clamp(base + vy, top, bot) - base)
 
         m0 = clamp_v(m0, exit_p[1])
         m1 = clamp_v(m1, entry_p[1])
@@ -629,7 +637,12 @@ class Writer:
         # a drop only makes sense when the *next* letter also starts low on the
         # line; if it begins at the top (р, в, б …) the hand rises straight into
         # it and never touches the baseline on the way
-        entry_low = base_y is None or (base_y - entry_p[1]) < 0.45 * xh
+        entry_low = True
+        if base_y is not None:
+            # "низко" = вход следующей буквы у самой линии, а не наверху
+            # (у «л», «р», «в» вход расположен ВЫШЕ линии: разница отрицательна)
+            h = base_y - entry_p[1]
+            entry_low = -0.15 * xh < h < 0.45 * xh
         high = (base_y is not None and (base_y - exit_p[1]) > 0.30 * xh
                 and entry_low)
         if high and dx > 0.05 * xh:
@@ -650,6 +663,21 @@ class Writer:
             pts += hermite((tx, ty), a1, entry_p, b1, samples=12)[1:]
         else:
             pts = hermite(exit_p, m0, entry_p, m1, samples=16)
+            if low_join:
+                # both ends sit near the line: the hand goes there directly.
+                # A cubic would bow above the chord, so the vertical profile is
+                # spread evenly over the chord and the pen never climbs.
+                n = len(pts)
+                y0, y1 = exit_p[1], entry_p[1]
+                for i, (px, py) in enumerate(pts):
+                    f = i / max(1, n - 1)
+                    want = y0 + (y1 - y0) * f
+                    # keep only a whisper of the natural bow, never beyond the
+                    # straight line between the two pen anchors
+                    bow = min(0.30 * xh, 0.22 * dist)
+                    if py > want:
+                        py = want + min(py - want, bow * 0.12 * math.sin(math.pi * f))
+                    pts[i] = (px, py)
         if dist > 0.5 * xh:
             wn = Noise1D(rng.derive(9), wavelength=max(1.2, dist * 0.9),
                          amplitude=0.005 * xh * (0.4 + v), octaves=1)

@@ -51,6 +51,11 @@ def render_to_image(text: str, settings: HandwritingSettings, seed: int,
 
 
 CONTROL_TEXTS = {
+    # the acceptance words: repeated letters inside a word
+    "words": (
+        "программа хорошо алло касса тонна\n"
+        "длинный координата параллельно молоко ошибки\n"
+    ),
     # repeated letters inside one word — the main acceptance case
     "repeats": (
         "программа хорошо алло касса тонна\n"

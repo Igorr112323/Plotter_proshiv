@@ -268,83 +268,6 @@ def _fix_er(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
     return out
 
 
-def _fix_be(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
-    """«б»: bowl on the line, then one continuous stem up into the flag."""
-    mains = [s for s in strokes if s["k"] == "main"]
-    if not mains:
-        return None
-    pts = [p for s in mains for p in _path(s)]
-    x0 = min(p[0] for p in pts)
-    top = 1.44 if not upper else 1.52
-    bowl_h = 0.70 if not upper else 0.80
-    bw = 0.44 if not upper else 0.50
-    bottom = 0.03
-    n = 96
-    cx = x0 + 0.06 + 0.5 * bw
-    cy = 0.5 * (bottom + bowl_h)
-    rx = 0.5 * bw
-    ry = 0.5 * (bowl_h - bottom)
-    path: List[Point] = []
-    # like «о», the bowl starts (and closes) on its upper-right shoulder, so a
-    # join from the previous letter arrives where a hand would put it down
-    start = math.radians(40.0)
-    for i in range(n + 1):
-        a = start + 2 * math.pi * (i / n)
-        path.append((cx + rx * math.sin(a), cy - ry * math.cos(a)))
-    # the bowl closes on the shoulder; the pen slides off to the right of it
-    # and runs *up* the stem into the flag above the line
-    sh = path[-1]
-    sx = sh[0] + 0.012
-    path += [(sx, sh[1] + 0.10), (sx + 0.005, 0.62),
-             (sx + 0.010, 1.02), (sx + 0.012, top - 0.14),
-             (sx + 0.014, top), (sx + 0.10, top + 0.005),
-             (sx + 0.20, top - 0.055)]
-    out = [_make(path, "main", 1.0)]
-    for s_ in strokes:
-        if s_["k"] == "dot":
-            out.append(s_)
-    return out
-
-
-def _fix_a(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
-    """«а»: round bowl closed at the shoulder + stick down on the right."""
-    mains = [s for s in strokes if s["k"] == "main"]
-    if len(mains) < 2:
-        return None
-    bowl_src = max(mains, key=lambda s: _trace_length(_path(s)))
-    stick = mains[1] if bowl_src is mains[0] else mains[0]
-    bp = _path(bowl_src)
-    sp = _path(stick)
-    if len(bp) < 8 or len(sp) < 3:
-        return None
-    xs = [q[0] for q in bp]
-    ys = [q[1] for q in bp]
-    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-    cx, cy = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
-    rx = max(0.31, 0.5 * (x1 - x0) * 1.30)
-    ry = 0.5 * (y1 - y0)
-    start = math.radians(36.0)       # top-right shoulder, page Y down
-    n = 84
-    path: List[Point] = []
-    for i in range(n + 1):
-        a = start + 2 * math.pi * (i / n)
-        path.append((cx + rx * math.sin(a), cy - ry * math.cos(a)))
-    # the oval closes on the right shoulder; the pen then slides down that same
-    # right edge as the stick and runs out into the join stroke at the line
-    sh = path[-1]
-    sx = sh[0] + 0.015
-    path += [(sx, sh[1] + 0.12), (sx + 0.005, 0.55),
-             (sx, 0.30), (sx - 0.005, 0.09),
-             (sx + 0.04, 0.02), (sx + 0.12, 0.03),
-             (sx + 0.21, 0.10)]
-    out = [{"k": "main", "w": bowl_src["w"],
-            "p": [[round(x, 4), round(y, 4)] for x, y in path]}]
-    for s_ in strokes:
-        if s_["k"] == "dot":
-            out.append(s_)
-    return out
-
-
 def _fix_ge(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
     """«Г» / «г»: one movement — the top bar, then the stem down to the line.
 
@@ -499,28 +422,29 @@ def _fix_ve(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
 
 
 def _fix_de(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
-    """«д»: bowl on the line + stick that drops into a rounded descender.
+    """«д» / «Д»: bowl on the line + a stick whose foot swings out to the right.
 
-    Two stored strokes are joined into one trace: the pen finishes the bowl,
-    comes down the stick, rounds the descender loop under the line and lifts
-    off to the right — the way «д» is written by hand.
+    In the Russian propisi «д» has no closed loop under the baseline: the stick
+    comes down, stops just under the line and the pen swings forward into a
+    short open foot.  That foot is what keeps the letter from reading as a
+    Latin «g».  The bowl is a real ellipse on the line.
     """
     mains = [s for s in strokes if s["k"] == "main"]
     if len(mains) < 2:
         return None
     bowl_src = max(mains, key=lambda s: _trace_length(_path(s)))
-    other = mains[1] if bowl_src is mains[0] else mains[0]
     bp = _path(bowl_src)
-    op = _path(other)
-    if len(bp) < 8 or len(op) < 4:
+    if len(bp) < 8:
         return None
     xs = [q[0] for q in bp]
-    ys = [q[1] for q in bp]
     x0, x1 = min(xs), max(xs)
-    y1 = 0.96                       # the bowl sits on the waistline
-    y0 = 0.03
+    if upper:
+        y1, y0 = 1.24, 0.03
+    else:
+        y1, y0 = 0.96, 0.03
     cx, cy = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
-    rx = max(0.30, 0.5 * (x1 - x0))
+    # the bowl is a touch narrower than «о» so the open foot stays visible
+    rx = max(0.27, 0.5 * (x1 - x0) * 0.86)
     ry = 0.5 * (y1 - y0)
     n = 84
     path: List[Point] = []
@@ -530,158 +454,18 @@ def _fix_de(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
         path.append((cx + rx * math.sin(a), cy - ry * math.cos(a)))
     sh = path[-1]                     # closes on the upper-right shoulder
     sx = sh[0] + 0.02
-    path += [(sx + 0.005, sh[1] + 0.14), (sx, 0.72), (sx - 0.005, 0.40),
-             (sx, 0.06), (sx + 0.005, -0.10)]
-    # rounded descender: a real arc, not a polygon
-    lcx, lcy, lrx, lry = sx + 0.005, -0.30, 0.185, 0.190
-    for i in range(41):
-        t = math.radians(-96.0 + 250.0 * (i / 40.0))
-        path.append((lcx + lrx * math.sin(t), lcy - lry * math.cos(t)))
-    path += [(sx + 0.15, 0.02), (sx + 0.24, 0.055), (sx + 0.32, 0.115)]
+    # the stick stops just under the line, then the pen swings forward: no deep
+    # dip and no closed ring (that is what separates «д» from a Latin «g»)
+    path += [(sx + 0.005, sh[1] + 0.14), (sx, 0.72), (sx - 0.004, 0.40),
+             (sx - 0.002, 0.16), (sx + 0.010, -0.030)]
+    foot = [
+        (sx + 0.255, -0.075), (sx + 0.320, -0.090), (sx + 0.385, -0.072),
+        (sx + 0.440, -0.020), (sx + 0.485, 0.045), (sx + 0.530, 0.100),
+        (sx + 0.600, 0.150),
+    ]
+    path += foot
     out = [{"k": "main", "w": bowl_src["w"],
             "p": [[round(x, 4), round(y, 4)] for x, y in path]}]
-    for s_ in strokes:
-        if s_["k"] == "dot":
-            out.append(s_)
-    return out
-
-
-def _fix_digit(strokes: List[Stroke], ch: str) -> Optional[List[Stroke]]:
-    """Handwritten digits, rebuilt as clean single traces.
-
-    The stored digits (3, 4, 5, 6, 7, 8, 9) are cut into unrelated fragments:
-    strokes stop in mid-air, some hang half a character under the baseline and
-    one even carries a stray horizontal bar.  A hand writes each digit as one
-    continuous movement from the line back to the line, so each one is redrawn
-    here on a fixed grid (baseline = 0, digit height = 1.0).
-    """
-    if ch not in "0123456789":
-        return None
-    mains = [s for s in strokes if s["k"] == "main"]
-    if not mains:
-        return None
-    w = mains[0]["w"]
-
-    def arc(cx: float, cy: float, rx: float, ry: float,
-            a0: float, a1: float, steps: int = 32) -> List[Point]:
-        out_: List[Point] = []
-        for i in range(steps + 1):
-            a = math.radians(a0 + (a1 - a0) * (i / steps))
-            out_.append((cx + rx * math.sin(a), cy - ry * math.cos(a)))
-        return out_
-
-    if ch == "0":
-        path = arc(0.30, 0.50, 0.30, 0.50, 24.0, 24.0 + 360.0, 52)
-        tail = [(0.45, 0.18), (0.52, 0.28)]
-    elif ch == "1":
-        path = [(0.02, 0.74), (0.12, 0.86), (0.26, 0.99), (0.30, 0.92),
-                (0.28, 0.70), (0.26, 0.44), (0.26, 0.20), (0.24, 0.06),
-                (0.16, 0.03), (0.06, 0.04)]
-        tail = [(0.06, 0.04), (0.12, 0.05)]
-    elif ch == "2":
-        path = [(0.03, 0.72), (0.10, 0.88), (0.26, 0.98), (0.44, 0.94),
-                (0.54, 0.80), (0.54, 0.62), (0.44, 0.42), (0.28, 0.24),
-                (0.10, 0.10), (0.02, 0.04), (0.22, 0.04), (0.46, 0.05),
-                (0.62, 0.08)]
-        tail = [(0.62, 0.08), (0.68, 0.16)]
-    elif ch == "3":
-        # two upper humps and one big lower bowl, like the propisi «3»
-        path = [(0.05, 0.88), (0.18, 0.98), (0.36, 0.97), (0.48, 0.87),
-                (0.48, 0.73), (0.38, 0.62), (0.24, 0.57)]
-        path += arc(0.37, 0.32, 0.235, 0.27, 116.0, -156.0, 32)
-        path += [(0.13, 0.12), (0.17, 0.04), (0.30, 0.02), (0.40, 0.04)]
-        tail = [(0.40, 0.04), (0.50, 0.06)]
-    elif ch == "4":
-        # down-left diagonal, across the crossbar, then the small foot
-        path = [(0.46, 1.00), (0.32, 0.72), (0.16, 0.44), (0.03, 0.24),
-                (0.07, 0.22), (0.28, 0.22), (0.50, 0.22), (0.49, 0.08),
-                (0.47, 0.02), (0.54, 0.02), (0.60, 0.08)]
-        tail = [(0.60, 0.08), (0.62, 0.18)]
-    elif ch == "5":
-        path = [(0.52, 0.96), (0.30, 0.97), (0.14, 0.97), (0.12, 0.78),
-                (0.11, 0.60), (0.14, 0.56)]
-        path += arc(0.30, 0.34, 0.22, 0.24, -78.0, 200.0, 34)
-        path += [(0.16, 0.08), (0.22, 0.03), (0.34, 0.03)]
-        tail = [(0.34, 0.03), (0.44, 0.09)]
-    elif ch == "6":
-        path = [(0.48, 0.96), (0.32, 0.99), (0.18, 0.90), (0.10, 0.70),
-                (0.08, 0.46), (0.12, 0.22), (0.22, 0.07), (0.36, 0.03),
-                (0.50, 0.10), (0.56, 0.26), (0.52, 0.44), (0.38, 0.53),
-                (0.22, 0.50), (0.12, 0.38)]
-        tail = [(0.12, 0.38), (0.10, 0.28)]
-    elif ch == "7":
-        path = [(0.04, 0.92), (0.16, 0.97), (0.36, 0.96), (0.50, 0.92),
-                (0.50, 0.74), (0.44, 0.50), (0.36, 0.26), (0.28, 0.08),
-                (0.26, 0.03)]
-        tail = [(0.26, 0.03), (0.33, 0.08)]
-    elif ch == "8":
-        path = arc(0.30, 0.76, 0.17, 0.21, 150.0, 150.0 + 360.0, 40)
-        path += [(0.30, 0.55)]
-        path += arc(0.30, 0.29, 0.22, 0.26, 176.0, 176.0 + 360.0, 44)
-        path += [(0.30, 0.55)]
-        tail = [(0.40, 0.10), (0.48, 0.16)]
-    else:  # "9"
-        # round head, then one continuous stroke down and round to the left
-        path = [(0.22, 0.97), (0.36, 0.91), (0.47, 0.76), (0.49, 0.60),
-                (0.42, 0.45), (0.28, 0.40), (0.15, 0.47), (0.11, 0.61),
-                (0.16, 0.75), (0.28, 0.81)]
-        path += [(0.44, 0.74), (0.48, 0.52), (0.49, 0.26), (0.47, 0.08),
-                 (0.40, 0.02), (0.30, 0.03)]
-        tail = [(0.30, 0.03), (0.22, 0.08)]
-    full = path + tail
-    out = [{"k": "main", "w": w,
-            "p": [[round(x, 4), round(y, 4)] for x, y in full]}]
-    for s_ in strokes:
-        if s_["k"] == "dot":
-            out.append(s_)
-    return out
-
-
-def _fix_ef(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
-    """«ф» / «Ф»: stem + two round bowls on the waistline, one pen trace.
-
-    The school cursive writes «ф» as a long vertical stem with an oval on each
-    side, both sitting on the line.  The stored glyph had the bowls stamped as
-    flat flags; here they are real ellipse arcs, so the letter stops looking
-    like an «X».
-    """
-    mains = _main_strokes(strokes)
-    if not mains:
-        return None
-    pts = [p for p in _path(mains[0])]
-    x = sum(p[0] for p in pts) / len(pts)
-    top = 1.40 if not upper else 1.52
-    bot = -0.26 if not upper else -0.20
-    lh = 0.58 if not upper else 0.66          # bowl height on the waistline
-    rx_o = 0.235 if not upper else 0.27
-    rx_l = 0.200 if not upper else 0.23
-
-    def arc(cx: float, cy: float, rx: float, ry: float,
-            a_from: float, a_to: float, steps: int) -> List[Point]:
-        out_: List[Point] = []
-        for i in range(steps + 1):
-            a = math.radians(a_from + (a_to - a_from) * (i / steps))
-            out_.append((cx + rx * math.sin(a), cy - ry * math.cos(a)))
-        return out_
-
-    cy = 0.5 * lh
-    ry = 0.5 * lh
-    # The pen comes down the stem, rises a little to the crossing point and then
-    # writes each bowl as a *closed* loop that starts and ends on the stem, so
-    # the curve never leaves a notch: right bowl (up over the top, down the right
-    # side, back under to the stem), then left bowl the same way round.
-    path: List[Point] = [
-        (x + 0.020, top), (x + 0.008, top - 0.30), (x, 0.52),
-        (x - 0.004, 0.16), (x, bot),
-        (x + 0.008, bot + 0.10),
-    ]
-    # both bowls are full closed loops that begin and end on the stem at the
-    # same crossing point, so the pen never makes a dead-end stroke there
-    path += arc(x + rx_o, cy, rx_o, ry, -90.0, 270.0, 48)
-    path += arc(x - rx_l, cy, rx_l, ry, 90.0, 450.0, 48)
-    path += [(x + 0.02, cy - 0.05), (x + 0.06, 0.22), (x + 0.12, 0.10),
-             (x + 0.20, 0.07), (x + 0.28, 0.14)]
-    out = [_make(path, "main", 1.0)]
     for s_ in strokes:
         if s_["k"] == "dot":
             out.append(s_)
@@ -757,54 +541,6 @@ def _fix_a(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
              (sx, 0.30), (sx - 0.005, 0.09),
              (sx + 0.04, 0.02), (sx + 0.12, 0.03),
              (sx + 0.21, 0.10)]
-    out = [{"k": "main", "w": bowl_src["w"],
-            "p": [[round(x, 4), round(y, 4)] for x, y in path]}]
-    for s_ in strokes:
-        if s_["k"] == "dot":
-            out.append(s_)
-    return out
-
-
-def _fix_de(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
-    """«д»: bowl on the line + stick that drops into a rounded descender.
-
-    Two stored strokes are joined into one trace: the pen finishes the bowl,
-    comes down the stick, rounds the descender loop under the line and lifts
-    off to the right — the way «д» is written by hand.
-    """
-    mains = [s for s in strokes if s["k"] == "main"]
-    if len(mains) < 2:
-        return None
-    bowl_src = max(mains, key=lambda s: _trace_length(_path(s)))
-    other = mains[1] if bowl_src is mains[0] else mains[0]
-    bp = _path(bowl_src)
-    op = _path(other)
-    if len(bp) < 8 or len(op) < 4:
-        return None
-    xs = [q[0] for q in bp]
-    ys = [q[1] for q in bp]
-    x0, x1 = min(xs), max(xs)
-    y1 = 0.96                       # the bowl sits on the waistline
-    y0 = 0.03
-    cx, cy = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
-    rx = max(0.30, 0.5 * (x1 - x0))
-    ry = 0.5 * (y1 - y0)
-    n = 84
-    path: List[Point] = []
-    start = math.radians(34.0)
-    for i in range(n + 1):
-        a = start + 2 * math.pi * (i / n)
-        path.append((cx + rx * math.sin(a), cy - ry * math.cos(a)))
-    sh = path[-1]                     # closes on the upper-right shoulder
-    sx = sh[0] + 0.02
-    path += [(sx + 0.005, sh[1] + 0.14), (sx, 0.72), (sx - 0.005, 0.40),
-             (sx, 0.06), (sx + 0.005, -0.10)]
-    # rounded descender: a real arc, not a polygon
-    lcx, lcy, lrx, lry = sx + 0.005, -0.30, 0.185, 0.190
-    for i in range(41):
-        t = math.radians(-96.0 + 250.0 * (i / 40.0))
-        path.append((lcx + lrx * math.sin(t), lcy - lry * math.cos(t)))
-    path += [(sx + 0.15, 0.02), (sx + 0.24, 0.055), (sx + 0.32, 0.115)]
     out = [{"k": "main", "w": bowl_src["w"],
             "p": [[round(x, 4), round(y, 4)] for x, y in path]}]
     for s_ in strokes:
@@ -1022,10 +758,25 @@ def _fix_o(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
     # the oval must close *and* hand the pen to the join: after closing at the
     # shoulder the stroke continues a little to the right, so the join leaves
     # from there instead of from the middle of the letter
-    sh = path[-1]
-    for i in range(1, 9):
-        t = i / 8.0
-        path.append((sh[0] + rx * 0.20 * t, sh[1] + ry * 0.16 * t * t))
+    # The tail leaves the shoulder *along the oval's own edge* and then swings
+    # smoothly into the shallow join direction.  Its first samples sit exactly
+    # on the ring, so the closing seam is continuous and no bump appears.
+    seg = rx * 0.60
+    nseg = 14
+    # the oval direction at the closure point (page Y down)
+    a0 = math.atan2(math.sin(start), math.cos(start)) + math.pi / 2.0
+    # travel direction of the ring at that point is tangent to the ellipse
+    tvec = (-math.sin(start) * ry * math.sin(start) - rx * math.sin(start) * 0.0,
+            )
+    # tangent of (cx + rx sin a, cy - ry cos a) in a: (rx cos a, ry sin a)
+    a0 = math.atan2(ry * math.sin(start), rx * math.cos(start))
+    a1 = math.atan2(0.42, 1.0)
+    for i in range(1, nseg + 1):
+        t = i / nseg
+        prev = path[-1]
+        a = a0 + (a1 - a0) * (t * t * (3.0 - 2.0 * t))
+        path.append((prev[0] + math.cos(a) * seg / nseg,
+                     prev[1] + math.sin(a) * seg / nseg))
     fixed = {"k": "main", "w": src["w"],
              "p": [[round(x, 4), round(y, 4)] for x, y in path]}
     out = [fixed]
