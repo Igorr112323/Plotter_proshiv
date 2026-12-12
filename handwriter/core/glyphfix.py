@@ -209,18 +209,17 @@ def _fix_er(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
     """
     if not upper:
         stem_x, top = 0.10, 1.32
-        bowl_cy, bowl_ry, bowl_rx = 0.56, 0.285, 0.285
+        bowl_cy, bowl_ry, bowl_rx = 0.55, 0.255, 0.245
     else:
         stem_x, top = 0.13, 1.36
-        bowl_cy, bowl_ry, bowl_rx = 0.98, 0.295, 0.305
+        bowl_cy, bowl_ry, bowl_rx = 0.98, 0.275, 0.275
     cx = stem_x + bowl_rx + 0.012
     loop_r = 0.082 if not upper else 0.095
     foot = 0.03
 
     path: List[Point] = [
-        # короткий вход по линии прямо под мачтой
-        (stem_x + 0.075, foot + 0.055),
-        (stem_x + 0.028, foot + 0.028), (stem_x + 0.006, foot + 0.075),
+        # перо ставится у основания мачты и идёт вверх
+        (stem_x + 0.016, foot + 0.018), (stem_x + 0.004, foot + 0.085),
         (stem_x, 0.40), (stem_x - 0.002, 0.80),
         (stem_x + 0.004, 1.12), (stem_x + 0.012, top - 0.14),
         (stem_x + 0.048, top + 0.032),
@@ -363,12 +362,12 @@ def _fix_ve(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
     """
     if not upper:
         stem_x = 0.085
-        loop_rx, loop_ry = 0.098, 0.128
+        loop_rx, loop_ry = 0.078, 0.115
         loop_cy = 0.800
-        bowl_cy, bowl_r = 0.285, 0.245
+        bowl_cy, bowl_r = 0.285, 0.215
     else:
         stem_x = 0.105
-        loop_rx, loop_ry = 0.145, 0.215
+        loop_rx, loop_ry = 0.125, 0.205
         loop_cy = 1.015
         bowl_cy, bowl_r = 0.40, 0.325
     foot = 0.03
@@ -382,20 +381,22 @@ def _fix_ve(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
         return out
 
     path: List[Point] = [
-        (stem_x + 0.25, foot + 0.085), (stem_x + 0.17, foot + 0.052),
-        (stem_x + 0.085, foot + 0.038), (stem_x + 0.022, foot + 0.048),
-        (stem_x + 0.003, foot + 0.105),
+        # перо ставится чуть правее мачты, плавно приходит на неё и идёт
+        # вверх: связка от предыдущей буквы не упирается в ту же точку
+        (stem_x + 0.062, foot + 0.018),
+        (stem_x + 0.026, foot + 0.062),
+        (stem_x + 0.004, foot + 0.150),
         (stem_x, 0.40), (stem_x + 0.002, loop_cy - loop_ry + 0.05),
     ]
-    lcx = stem_x + loop_rx * 0.55
+    lcx = stem_x + loop_rx * 0.92
     path += circ(lcx, loop_cy, loop_rx, loop_ry, 0.0, 356.0, 40)
     path += [(stem_x + 0.008, loop_cy - loop_ry - 0.045),
              (stem_x + 0.010, bowl_cy + bowl_r * 0.55)]
-    bcx = stem_x + bowl_r + 0.010
-    path += circ(bcx, bowl_cy, bowl_r, bowl_r, 0.0, 356.0, 46)
-    path += [(stem_x + 0.030, 0.100), (stem_x + 0.090, foot + 0.010),
-             (stem_x + 0.185, foot + 0.045),
-             (stem_x + 0.275, foot + 0.120)]
+    bcx = stem_x + bowl_r + 0.004
+    path += circ(bcx, bowl_cy, bowl_r, bowl_r, 0.0, 360.0, 46)
+    path += [(stem_x + 0.028, 0.098), (stem_x + 0.075, foot + 0.008),
+             (stem_x + 0.150, foot + 0.038),
+             (stem_x + 0.225, foot + 0.100)]
     out = [_make(path, "main", 1.0)]
     for s_ in strokes:
         if s_["k"] == "dot":
@@ -419,27 +420,40 @@ def _fix_hook_letter(strokes: List[Stroke], ch: str) -> Optional[List[Stroke]]:
     if not upper:
         h = 0.84
         hook_w = 0.145
-        peak_gap = 0.400 if lower == "л" else 0.330
-        leg_dx = 0.150
-        x0 = 0.115
+        peak_gap = 0.470 if lower == "л" else 0.385
+        leg_dx = 0.115
+        x0 = 0.105
     else:
         h = 1.32
         hook_w = 0.175
-        peak_gap = 0.560 if lower == "л" else 0.465
-        leg_dx = 0.200
-        x0 = 0.150
+        peak_gap = 0.620 if lower == "л" else 0.510
+        leg_dx = 0.155
+        x0 = 0.135
 
     def up_arc(x_from: float, x_tip: float, y_from: float, y_tip: float,
-               steps: int = 20) -> List[Point]:
-        """Плавный подъём с округлой вершиной: купол, а не клин."""
+               steps: int = 22) -> List[Point]:
+        """Округлый пик прописи: склон, скруглённая вершина, склон.
+
+        Ключ — скругление у самой вершины: несколько точек проходят по
+        малой дуге, поэтому пик не выглядит остриём-клином.
+        """
         out: List[Point] = []
         span = x_tip - x_from
+        rise = y_tip - y_from
         for i in range(steps + 1):
             t = i / steps
-            # косинусный купол: у вершины шаг замедляется, склон круглый
-            x = x_from + span * (0.5 - 0.5 * math.cos(math.pi * t * 0.86))
-            y = y_from + (y_tip - y_from) * math.sin(math.pi * t * 0.5)
+            # x: почти линейно, чуть замедляясь у вершины
+            x = x_from + span * (0.5 - 0.5 * math.cos(math.pi * t))
+            # y: синус даёт пологий верх и крутые бока, но сглаженный
+            y = y_from + rise * math.sin(math.pi * t * 0.5)
             out.append((x, y))
+        # собственная вершина: маленькая дуга вместо одной точки
+        top_x, top_y = x_tip, y_tip
+        crown = max(0.022, span * 0.10)
+        out += [(top_x + crown, top_y - crown * 0.22),
+                (top_x + crown * 1.5, top_y - crown * 0.75),
+                (top_x + crown * 1.4, top_y - crown * 1.35),
+                (top_x + crown * 0.7, top_y - crown * 1.7)]
         return out
 
     path: List[Point] = [
@@ -811,6 +825,58 @@ def _fix_chain(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
     return out
 
 
+def _fix_i(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
+    """«и» / «Й» по прописям: две ножки и округлое дно, один непрерывный след.
+
+    Хранимая «и» разбита на два штриха, и перо «поднимается» на вершине
+    между ними: связка от предыдущей буквы упирается в разрыв и рисует
+    узел.  В прописях «и» пишется одним движением — вниз по первой ножке,
+    округлое дно, вверх по второй, и выход по линии вправо.
+    """
+    lower = "и" if not upper else "й"
+    top = 0.98 if not upper else 1.30
+    foot = 0.03
+    if not upper:
+        x1, x2 = 0.115, 0.395
+        leg_w = 0.055
+        bowl = 0.075
+    else:
+        x1, x2 = 0.155, 0.520
+        leg_w = 0.070
+        bowl = 0.095
+    down_top = top - 0.02
+
+    def seg(a: Point, b: Point, n: int = 10) -> List[Point]:
+        return [(a[0] + (b[0] - a[0]) * (i / n),
+                 a[1] + (b[1] - a[1]) * (i / n)) for i in range(n + 1)]
+
+    # первая ножка: сверху вниз
+    path: List[Point] = seg((x1, down_top), (x1 + leg_w * 0.35, foot + 0.02), 12)
+    # округлое дно между ножками
+    path += [(x1 + leg_w * 1.05, foot - 0.012),
+             (x1 + (x2 - x1) * 0.50, foot - 0.030),
+             (x2 - leg_w * 0.55, foot + 0.010)]
+    # вторая ножка: вверх
+    path += seg((x2 - leg_w * 0.30, foot + 0.035), (x2, down_top), 12)
+    # выход: вторая ножка мягко разворачивается вправо и ложится на линию
+    path += [(x2 + 0.024, 0.66), (x2 + 0.048, 0.36),
+             (x2 + 0.082, 0.150), (x2 + 0.140, 0.070),
+             (x2 + 0.225, 0.075), (x2 + 0.315, 0.140)]
+    out = [_make(path, "main", 1.0)]
+    for s_ in strokes:
+        if s_["k"] == "dot":
+            out.append(s_)
+    if upper and lower == "й":
+        # breve над «й» — берём то, что уже есть в хранении
+        for s_ in strokes:
+            if s_["k"] not in ("main", "dot"):
+                out.append(s_)
+        for s_ in strokes:
+            if s_["k"] == "dot":
+                out.append(s_)
+    return out
+
+
 def _fix_te(strokes: List[Stroke], upper: bool) -> Optional[List[Stroke]]:
     """«т» / «Т» по прописям.
 
@@ -1075,8 +1141,8 @@ _REBUILD = {
     # instead of from a hook drawn in mid-air)
     "н": ("chain", 0), "Н": ("chain", 0),
     "п": ("chain", 0), "П": ("chain", 0),
-    "и": ("chain", 0), "И": ("chain", 0),
-    "й": ("chain", 0), "Й": ("chain", 0),
+    "и": ("i", False), "И": ("i", True),
+    "й": ("i", False), "Й": ("i", True),
     "ц": ("chain", 0), "Ц": ("chain", 0),
     "ч": ("chain", 0), "Ч": ("chain", 0),
 }
@@ -1118,6 +1184,8 @@ def rebuild_char(char: str, strokes: List[Stroke]) -> Optional[List[Stroke]]:
         return _fix_ze(strokes, spec[1])
     if kind == "hook":
         return _fix_hook_letter(strokes, spec[1])
+    if kind == "i":
+        return _fix_i(strokes, spec[1])
     if kind == "digit":
         return _fix_digit(strokes, spec[1])
     if kind == "chain":

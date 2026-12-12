@@ -18,7 +18,7 @@ class HandwritingSettings:
     """All knobs of the handwriting engine and the page layout."""
 
     # почерк
-    slant_deg: float = 9.0          # наклон письма, градусы
+    slant_deg: float = 16.0         # наклон письма (прописи: 15-18°)
     x_height_mm: float = 5.0         # размер письма (высота строчной)
     line_height_mm: float = 12.0     # плотность строки (шаг строк)
     line_uneven_mm: float = 1.5      # неровность строки
@@ -47,7 +47,9 @@ class HandwritingSettings:
     def pen_width_mm(self) -> float:
         if self.stroke_width_mm > 0:
             return self.stroke_width_mm
-        return round(self.x_height_mm * 0.125, 3)
+        # Тонкое перо прописей: линия ≈ 0.075 высоты строчной.  Прежние
+        # 0.125 давали жирный «маркер» и буквы слипались в кашу.
+        return round(self.x_height_mm * 0.075, 3)
 
     def content_width_mm(self) -> float:
         return self.page_w_mm - self.margin_left_mm - self.margin_right_mm
