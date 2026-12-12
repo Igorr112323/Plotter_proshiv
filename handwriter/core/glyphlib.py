@@ -237,7 +237,10 @@ class GlyphForm:
         """
         ink_w = self.x_max - self.x_min
         lowercase = not self.char.isupper()
-        tail = 0.10 if lowercase else 0.16
+        # Эталон прописей: шаг строчной ≈ 0.82 x-height (замер по паре «Оо»:
+        # 54 px при x-height 33 px).  Хвост-связка сам занимает 0.10-0.16,
+        # поэтому шаг = чернила + хвост, но не меньше эталонной нормы.
+        tail = 0.13 if lowercase else 0.16
         # A propisi hand keeps the letter inside its own step and joins it to
         # the next one; the join arm itself covers 0.10-0.16 of the x-height.
         # The step therefore follows the real ink of *this* glyph ("о" is one
@@ -246,7 +249,7 @@ class GlyphForm:
         # the ink and pushes the letters apart into a "font with gaps" look.
         # A rebuilt glyph can be a little wider than the original trace, so the
         # floor is a bit above the leanest letters to keep joins short.
-        return max(ink_w + tail, self.adv * 0.62, 0.52 if lowercase else 0.62)
+        return max(ink_w + tail, self.adv * 0.70, 0.82 if lowercase else 0.68)
 
     # ------------------------------------------------------------------
     def chain_of(self, stroke_idx: int) -> int:

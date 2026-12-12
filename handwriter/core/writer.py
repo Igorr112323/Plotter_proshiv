@@ -593,7 +593,8 @@ class Writer:
     def _connector(self, exit_p: Point, exit_dir: Point, entry_p: Point,
                    entry_dir: Point, rng: Rng,
                    next_up: bool = False,
-                   base_y: Optional[float] = None) -> List[Point]:
+                   base_y: Optional[float] = None,
+                   round_next: bool = False) -> List[Point]:
         """The pen's travel between two letters.
 
         Cursive joins are short *drops*: the pen leaves the letter where its own
@@ -688,10 +689,107 @@ class Writer:
                     if py > want:
                         py = want + min(py - want, bow * 0.12 * math.sin(math.pi * f))
                     pts[i] = (px, py)
+        # Связка в прописях — плоская волна ПО ЛИНИИ: перо выходит из буквы,
+        # опускается к строке и идёт к следующей почти горизонтально, мягко
+        # поднимаясь только у самого её входа.  Поэтому все точки связки
+        # держим в узкой полосе над линией и категорически не пускаем ниже
+        # обоих концов (раньше нырок рисовал петлю внутри «о» и «а»).
+        # Связка в прописях — короткий ПОДЪЁМ от выхода буквы к входу
+        # следующей.  Она никогда не ложится на строку и не тянется по ней
+        # (это читалось как подчёркивание).  Поэтому её коридор — от чуть
+        # выше линии до чуть выше верхнего из двух концов.
+        # Связка идёт ОТ выхода буквы К входу следующей и не делает провалов:
+        # её коридор отсчитывается от самих концов, а не от строки.  Провал
+        # под строку рисовал петлю внутри «о», а плоская линия по строке
+        # читалась как подчёркивание.
+        y_lo_end = min(exit_p[1], entry_p[1])
+        y_hi_end = max(exit_p[1], entry_p[1])
+        lim = y_hi_end + 0.10 * xh
+        # НЕ ниже самого низкого из концов: провал связки рисовал «зуб»
+        # между буквами (виден на стыке «и→в»).
+        floor = y_lo_end
+        # Связка-ПОДЪЁМ: выход низко (у строки), вход высоко («з»→«и»,
+        # «з»→«п», «з»→«т»).  Прямая от выхода к входу режет соседнюю букву
+        # длинной диагональю, поэтому перо сначала идёт по линии до левого
+        # края следующей буквы и только там круто поднимается в её вход.
+        # Порог считаем по РАЗМАХУ подъёма, а не по доле xh: у строчных
+        # букв выход у самой линии, вход под куполом — это всегда подъём.
+        # ВНИМАНИЕ: y растёт ВНИЗ.  Подъём к входу следующей буквы — это
+        # entry_p[1] < exit_p[1], то есть entry_y - exit_y отрицательно.
+        rise = exit_p[1] - entry_p[1]
+        # Ветка подъёма нужна только когда зазор широкий: на короткой
+        # дистанции она успевает нырнуть и вынырнуть — получался крюк.
+        if rise > 0.35 * xh and dx > 0.55 * xh:
+            tx = exit_p[0] + max(0.26 * xh, 0.66 * dx)
+            # Точка поворота — в ЗАЗОРЕ перед следующей буквой, чуть выше
+            # строки.  y растёт ВНИЗ, поэтому «ниже» = больше.
+            bx = base_y if base_y is not None else exit_p[1] + 0.55 * xh
+            # поворот — В ЗАЗОРЕ, ЛЕВЕЕ левого края следующей буквы:
+            # подъём идёт вдоль её левой ножки, не задевая её
+            ty = bx - 0.10 * xh
+            tx = exit_p[0] + 0.62 * dx
+            # перо спускается от выхода к линии и идёт по ней до зазора
+            pts = hermite(exit_p, (0.20 * xh, 0.60 * xh), (tx, ty),
+                          (0.32 * xh, 0.02 * xh), samples=14)
+            # затем короткий крутой подъём в вход следующей буквы
+            d2 = max(0.16 * xh, math.hypot(entry_p[0] - tx, entry_p[1] - ty))
+            pts += hermite((tx, ty), (0.10 * xh, -0.70 * d2),
+                           entry_p, (entry_dir[0] * d2 * 1.10,
+                                     entry_dir[1] * d2 * 1.10 + sag),
+                           samples=14)[1:]
+            # коридор: не выше входа (y больше = ниже), не ниже ty+запас
+            hi = entry_p[1] + 0.02 * xh           # верхняя граница (наименьший y)
+            # нижняя граница — не ниже строки: спуск под линию читался как
+            # крюк под буквой
+            lo = min(bx - 0.02 * xh, ty + 0.06 * xh)
+            pts = [(px, _clamp(py, hi, lo)) for px, py in pts]
+            n_pts = len(pts)
+            # Коридор уже применён выше; общий клип должен быть максимально
+            # широким, иначе он снова прижмёт связку к одной высоте.
+            lim = max(exit_p[1], entry_p[1]) + 2.0 * xh
+            floor = min(exit_p[1], entry_p[1]) - 0.20 * xh
+            arch = 0.0
+        else:
+            if low_join:
+                n = len(pts)
+                y0, y1 = exit_p[1], entry_p[1]
+                for i, (px, py) in enumerate(pts):
+                    f = i / max(1, n - 1)
+                    want = y0 + (y1 - y0) * f
+                    bow = min(0.30 * xh, 0.22 * dist)
+                    if py > want:
+                        py = want + min(py - want, bow * 0.12 * math.sin(math.pi * f))
+                    pts[i] = (px, py)
+            y_lo_end = min(exit_p[1], entry_p[1])
+            y_hi_end = max(exit_p[1], entry_p[1])
+            lim = y_hi_end + 0.10 * xh
+            floor = y_lo_end
+            arch = 0.030 * xh
+            n_pts = len(pts)
+        clamped: List[Point] = []
+        for i, (px, py) in enumerate(pts):
+            py2 = py if py <= lim else lim
+            if py2 < floor:
+                py2 = floor
+            f = i / max(1, n_pts - 1)
+            # Связка к овалу идёт НИЗОМ: она не должна подниматься в тело
+            # буквы (арка разрезала овал).  Держим её у линии, а у самого
+            # входа плавно поднимаем на высоту входа буквы.
+            hump = 0.0
+            if round_next:
+                # Связка к овалу: короткий плавный подъём от линии к его
+                # ВЕРХНЕЙ точке входа.  Она не опускается ниже стартовой
+                # точки овала (раньше низкие «провисания» читались как
+                # лишние чёрточки под буквами).
+                t_in = max(0.0, (f - 0.45) / 0.55)
+                hump = -(entry_p[1] - py2) * (t_in ** 1.5)
+            clamped.append((px, py2 - arch * math.sin(math.pi * f) - hump))
+        pts = clamped
         if dist > 0.5 * xh:
             wn = Noise1D(rng.derive(9), wavelength=max(1.2, dist * 0.9),
                          amplitude=0.005 * xh * (0.4 + v), octaves=1)
-            pts = [(x, y + wn(i * 0.55)) for i, (x, y) in enumerate(pts)]
+            pts = [(x, min(y + wn(i * 0.55), lim))
+                   for i, (x, y) in enumerate(pts)]
         return pts
 
     def _may_join(self, prev: _Placed, inst: _Placed, prev_ch: str) -> bool:
@@ -699,13 +797,23 @@ class Writer:
             return False
         if not (inst.plan.form.join_in and prev.plan.form.join_out):
             return False
-        if prev_ch and prev_ch.isupper():
-            return False
+        # В прописях после прописной связка ЕСТЬ: правая ножка «П»/«Н»
+        # перетекает прямо в первую строчную (см. эталон «Пп», «Нн»).
+        # Прописная «Р», «В», «Б», «Т» заканчивают букву внизу — оттуда
+        # тоже идёт короткая связка.  Поэтому здесь не запрещаем связку;
+        # её длину и форму решает геометрия выхода/входа ниже.
         # digits, Latin and punctuation are written as separate signs: a real
         # hand lifts the pen between them instead of dragging a ligature
         if not (prev_ch.isalpha() and prev_ch.lower() != prev_ch.upper()
                 and inst.plan.ch.isalpha() and inst.plan.ch.lower() != inst.plan.ch.upper()):
             return False
+
+        # Повтор одной и той же буквы в прописях пишется как ОТДЕЛЬНЫЙ знак:
+        # перо поднимается.  Длинная связка между одинаковыми буквами
+        # склеивала повторы в сплошную линию («ааа», «ооо»).
+        if inst.plan.ch == prev_ch:
+            return False
+
         dx = inst.entry[0] - prev.exit[0]
         if dx <= 0.02 * self.xh:
             return False
@@ -955,7 +1063,10 @@ class Writer:
                                                next_up=next_up,
                                                base_y=baseline_fn(
                                                    0.5 * (prev.exit[0] +
-                                                          inst.entry[0])))
+                                                          inst.entry[0])),
+                                               round_next=(
+                                                   inst.plan.ch in
+                                                   "оасебдзъьОАСЕБДЗЪЬ"))
                         if len(cpts) >= 2:
                             poly = self._ribbon(
                                 cpts, crng.derive(50 + ci),
