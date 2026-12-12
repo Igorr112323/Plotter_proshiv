@@ -470,8 +470,18 @@ class Writer:
             if desc_zone is not None and y < 0.0:
                 y = y * desc_k
             # 3) width / height
+            #    The hand varies the *x-height* (the body of the letter) much
+            #    more than the reach of its ascenders and descenders: a mast
+            #    keeps its length while the bowl under it breathes.  Scaling
+            #    the whole glyph with sy would let «д» grow to capital height
+            #    in the middle of a word, which reads as a different letter.
             x = ax + (x - ax) * sx
-            y *= sy
+            if y > 1.0:
+                y = 1.0 + (y - 1.0) * sy * asc_k
+            elif y < 0.0:
+                y = y * sy * desc_k
+            else:
+                y *= sy
             # 4) a gentle whole-letter bow: the hand travels on an arc
             if bend:
                 y = y + bend * math.sin(math.pi * _clamp(x / width, 0.0, 1.0))
